@@ -33,6 +33,11 @@ import {
   mergeDecksPreservingBoth,
   normalizeDecks
 } from './domain/decks.js';
+import { HELL_REQUIREMENTS, pickHellTask } from './domain/sessionTasks.js';
+import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
+import { ListeningGame } from './components/ListeningGame.jsx';
+import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
+import { speak } from './services/speech.js';
 import { 
   BookOpen, 
   Gamepad2, 
@@ -309,35 +314,6 @@ const shuffleArray = (array) => {
   return shuffled;
 };
 
-const speak = (text, langCode = 'de-DE', callbacks = {}) => {
-  if (!text || !('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) {
-    callbacks.onError?.();
-    return false;
-  }
-
-  const synth = window.speechSynthesis;
-  const utterance = new window.SpeechSynthesisUtterance(text);
-  const shortLang = langCode.split('-')[0];
-  const languageVoices = synth.getVoices().filter(voice =>
-    voice.lang.replace('_', '-').startsWith(shortLang)
-  );
-  const selectedVoice =
-    languageVoices.find(voice => voice.name.includes('Google')) ||
-    languageVoices.find(voice => /Siri|Enhanced|Premium/.test(voice.name)) ||
-    languageVoices[0];
-
-  utterance.lang = langCode;
-  utterance.rate = 0.9;
-  utterance.onstart = callbacks.onStart || null;
-  utterance.onend = callbacks.onEnd || null;
-  utterance.onerror = callbacks.onError || null;
-  if (selectedVoice) utterance.voice = selectedVoice;
-
-  synth.cancel();
-  synth.speak(utterance);
-  return true;
-};
-
 // --- SUB-COMPONENTS (Session Games) ---
 
 const StudyCardPreview = ({ card, onReady, langCode }) => {
@@ -514,98 +490,6 @@ const ReverseSelectGame = ({ card, options, onAnswer, feedbackState, selectedOpt
   );
 };
 
-const ListeningGame = ({ card, options, onAnswer, feedbackState, selectedOption, timeLimit = 8, langCode }) => {
-  const [timeLeft, setTimeLeft] = useState(timeLimit);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [audioAvailable, setAudioAvailable] = useState(() =>
-    'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
-  );
-  const [showTextAlternative, setShowTextAlternative] = useState(false);
-
-  useEffect(() => {
-    if (!audioAvailable) return undefined;
-
-    let active = true;
-    let speechStarted = false;
-    const startFallback = window.setTimeout(() => {
-      if (active && !speechStarted) setAudioAvailable(false);
-    }, 2500);
-    speak(card.german, langCode, {
-      onStart: () => {
-        speechStarted = true;
-        window.clearTimeout(startFallback);
-        if (active) setTimerRunning(true);
-      },
-      onError: () => {
-        window.clearTimeout(startFallback);
-        if (active) setAudioAvailable(false);
-      }
-    });
-
-    return () => {
-      active = false;
-      window.clearTimeout(startFallback);
-    };
-  }, [audioAvailable, card.german, langCode]);
-
-  useEffect(() => {
-    if (!timerRunning || feedbackState) return undefined;
-    const timer = window.setInterval(() => setTimeLeft(time => Math.max(0, time - 0.1)), 100);
-    return () => window.clearInterval(timer);
-  }, [feedbackState, timerRunning]);
-  
-  useEffect(() => { if (timeLeft === 0 && !feedbackState) onAnswer(null, false); }, [timeLeft, onAnswer, feedbackState]);
-
-  return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
-      <div className="text-sm uppercase text-pink-500 font-bold mb-6 tracking-wider">Listening Challenge</div>
-      {audioAvailable && !showTextAlternative ? (
-        <>
-          <button
-            type="button"
-            aria-label="Replay pronunciation"
-            onClick={() => speak(card.german, langCode, { onError: () => setAudioAvailable(false) })}
-            className="w-24 h-24 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 mb-3 hover:scale-105 transition-transform shadow-lg border-4 border-pink-200"
-          >
-            <Volume2 className="w-10 h-10" />
-          </button>
-          <button type="button" onClick={() => { setShowTextAlternative(true); setTimerRunning(false); }} className="mb-4 min-h-11 rounded-lg px-4 text-sm font-bold text-pink-700 hover:bg-pink-50">Use text instead</button>
-        </>
-      ) : (
-        <div role="status" className="mb-6 rounded-xl bg-amber-50 border border-amber-200 p-4 text-center">
-          <p className="text-sm font-bold text-amber-800">Text alternative</p>
-          <p className="mt-2 text-2xl font-bold text-slate-800">{card.german}</p>
-        </div>
-      )}
-      {audioAvailable && !showTextAlternative && (
-        <div
-          role="progressbar"
-          aria-label="Time remaining"
-          aria-valuemin={0}
-          aria-valuemax={timeLimit}
-          aria-valuenow={Math.max(0, Math.ceil(timeLeft))}
-          className="w-full max-w-xs h-2 bg-slate-200 rounded-full mb-8 overflow-hidden"
-        >
-          <div className="h-full bg-pink-500 transition-all duration-100 ease-linear" style={{ width: `${(timeLeft / timeLimit) * 100}%` }}/>
-        </div>
-      )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-md">
-        {options.map(opt => {
-           let btnClass = "bg-white border-2 border-slate-100 hover:border-pink-400 hover:bg-pink-50";
-           if (feedbackState) {
-               if (opt.id === card.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800";
-               else if (opt.id === selectedOption) btnClass = "bg-red-100 border-2 border-red-500 text-red-800";
-               else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
-           }
-           return (
-             <button key={opt.id} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 ${btnClass}`}>{opt.english}</button>
-           );
-        })}
-      </div>
-    </div>
-  );
-};
-
 const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage }) => {
   const [input, setInput] = useState('');
   const specialCharacters = getSpecialCharacters(targetLanguage);
@@ -687,9 +571,7 @@ const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode
   const getTaskForCard = useCallback((card) => {
     if (!card) return null;
     if (mode === 'hell') {
-        if (card.hellProgress.spelling < 3) return 'spelling';
-        if (card.hellProgress.listening < 2) return 'listening';
-        return 'spelling';
+        return pickHellTask(card.hellProgress) || 'spelling';
     }
     if (mode === 'review') {
         const p = card.reviewProgress;
@@ -845,7 +727,10 @@ const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode
                 if (activeTask === 'spelling') updatedCard.hellProgress.spelling++;
                 if (activeTask === 'listening') updatedCard.hellProgress.listening++;
                 
-                if (updatedCard.hellProgress.spelling >= 3 && updatedCard.hellProgress.listening >= 2) {
+                if (
+                  updatedCard.hellProgress.spelling >= HELL_REQUIREMENTS.spelling
+                  && updatedCard.hellProgress.listening >= HELL_REQUIREMENTS.listening
+                ) {
                     updatedCard.isNigate = false;
                     updatedCard.hellProgress = { spelling: 0, listening: 0 };
 
@@ -1357,13 +1242,26 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
   const [feedback, setFeedback] = useState(null); 
   const [selectedOptionId, setSelectedOptionId] = useState(null);
   const [processing, setProcessing] = useState(false);
-  const [audioAvailable, setAudioAvailable] = useState(() =>
-    'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
-  );
-  const [showTextAlternative, setShowTextAlternative] = useState(false);
+  const [speechStatus, setSpeechStatus] = useState('loading');
+  const playbackRef = useRef(null);
+  const audioDelayRef = useRef(null);
+  const roundTransitionRef = useRef(null);
+
+  const playCardAudio = useCallback((card, voiceWaitMs) => {
+    if (!card) return;
+    playbackRef.current?.cancel?.();
+    setSpeechStatus('loading');
+    playbackRef.current = speak(card.german, langCode, {
+      onStart: () => setSpeechStatus('ready'),
+      onRetry: () => setSpeechStatus('loading'),
+      onError: () => setSpeechStatus('error')
+    }, { voiceWaitMs });
+  }, [langCode]);
 
   const nextRound = useCallback(() => {
     if (vocabList.length === 0) return;
+    window.clearTimeout(audioDelayRef.current);
+    playbackRef.current?.cancel?.();
     const target = vocabList[Math.floor(Math.random() * vocabList.length)];
     const distractors = vocabList.filter(i => i.id !== target.id).sort(() => 0.5 - Math.random()).slice(0, 3);
     setCurrentCard(target);
@@ -1372,18 +1270,23 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
     setFeedback(null);
     setSelectedOptionId(null);
     setProcessing(false);
-    setShowTextAlternative(false);
+    setSpeechStatus('loading');
     
     // Play audio on start of round
-    setTimeout(() => {
-      const didStart = speak(target.german, langCode, { onError: () => setAudioAvailable(false) });
-      if (!didStart) setAudioAvailable(false);
+    audioDelayRef.current = window.setTimeout(() => {
+      playCardAudio(target);
     }, 500);
-  }, [langCode, vocabList]);
+  }, [playCardAudio, vocabList]);
 
   useEffect(() => {
     if (!isActive && !isGameOver && vocabList.length > 0) nextRound();
   }, [isActive, isGameOver, nextRound, vocabList.length]);
+
+  useEffect(() => () => {
+    window.clearTimeout(audioDelayRef.current);
+    window.clearTimeout(roundTransitionRef.current);
+    playbackRef.current?.cancel?.();
+  }, []);
 
   const handleAnswer = (option) => {
       if (processing) return; 
@@ -1393,9 +1296,10 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
       setFeedback(correct ? 'correct' : 'wrong');
       
       // Reinforce audio
-      speak(currentCard.german, langCode);
+      playbackRef.current?.cancel?.();
+      playbackRef.current = speak(currentCard.german, langCode);
 
-      setTimeout(() => {
+      roundTransitionRef.current = window.setTimeout(() => {
           setTestedWords(prev => [...prev, { ...currentCard, correct }]);
           if (correct) {
               setScore(s => s + 10);
@@ -1443,22 +1347,22 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
           <div className="flex-1 flex flex-col justify-center p-6 items-center">
               <div className="mb-2 text-xs font-bold text-slate-400 uppercase tracking-widest">Listen & Translate</div>
               
-              {audioAvailable && !showTextAlternative ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Replay pronunciation"
-                    onClick={() => speak(currentCard?.german, langCode, { onError: () => setAudioAvailable(false) })}
-                    className="w-32 h-32 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 mb-3 hover:scale-105 transition-transform shadow-lg border-4 border-pink-200"
-                  >
-                    <Volume2 className="w-12 h-12" />
-                  </button>
-                  <button type="button" onClick={() => setShowTextAlternative(true)} className="mb-5 min-h-11 rounded-lg px-4 text-sm font-bold text-pink-700 hover:bg-pink-50">Use text instead</button>
-                </>
-              ) : (
-                <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-center">
-                  <p className="text-sm font-bold text-amber-800">Text alternative</p>
-                  <p className="mt-2 text-3xl font-bold text-slate-800">{currentCard?.german}</p>
+              <button
+                type="button"
+                aria-label="Replay pronunciation"
+                onClick={() => playCardAudio(currentCard, 0)}
+                disabled={speechStatus === 'loading' || processing}
+                className="w-32 h-32 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 mb-3 hover:scale-105 transition-transform shadow-lg border-4 border-pink-200 disabled:cursor-wait disabled:opacity-70"
+              >
+                {speechStatus === 'loading'
+                  ? <Loader2 aria-hidden="true" className="w-12 h-12 animate-spin" />
+                  : <Volume2 aria-hidden="true" className="w-12 h-12" />}
+              </button>
+              {speechStatus === 'loading' && <p role="status" className="mb-5 text-sm font-bold text-pink-700">Loading pronunciation…</p>}
+              {speechStatus === 'error' && (
+                <div role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
+                  <p className="font-bold">Audio didn’t play.</p>
+                  <button type="button" onClick={() => playCardAudio(currentCard, 0)} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-pink-700 hover:bg-pink-50">Retry audio</button>
                 </div>
               )}
 
@@ -1470,7 +1374,7 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
                           else if (opt.id === selectedOptionId && feedback === 'wrong') btnClass = "bg-red-100 border-2 border-red-500 text-red-800"; 
                           else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50"; 
                       }
-                      return (<button key={opt.id} onClick={() => handleAnswer(opt)} disabled={processing} className={`p-4 rounded-xl shadow-sm font-medium transition-all ${btnClass}`}>{opt.english}</button>);
+                      return (<button key={opt.id} onClick={() => handleAnswer(opt)} disabled={processing || speechStatus === 'loading' || speechStatus === 'error'} className={`p-4 rounded-xl shadow-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}>{opt.english}</button>);
                   })}
               </div>
           </div>
@@ -1821,7 +1725,7 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, 
 };
 
 // --- VOCAB BROWSER ---
-const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onDeleteItem, initialFilter = 'all', currentLanguage, langCode }) => { // Added currentLanguage
+const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItems, onDeleteItem, initialFilter = 'all', currentLanguage, langCode }) => { // Added currentLanguage
   const [filter, setFilter] = useState(initialFilter);
   const [searchTerm, setSearchTerm] = useState('');
   const [editingId, setEditingId] = useState(null);
@@ -1942,6 +1846,8 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onDeleteItem
                 <button onClick={onBack} className="text-slate-600 flex items-center gap-2 font-medium"><ArrowRight className="rotate-180 w-5 h-5"/> Back</button>
                 <button onClick={() => setIsAdding(true)} className="bg-indigo-600 text-white px-3 py-1.5 rounded-full text-sm font-bold flex items-center gap-1"><Plus className="w-4 h-4"/> Add Word</button>
             </div>
+
+            <VocabularyCsvImport language={targetLangLabel} onImport={onImportItems} />
             
             <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -3107,6 +3013,26 @@ const App = () => {
       }, currentDeckId, { changedDeckIds: [currentDeckId] });
   };
 
+  const handleImportItems = (importedItems) => {
+      if (!canMutateCloudData()) return false;
+      const previousDecks = decksRef.current;
+      const targetDeck = previousDecks[currentDeckId];
+      if (!targetDeck || !Array.isArray(importedItems) || importedItems.length === 0) return false;
+
+      const nextWords = mergeImportedVocabulary(targetDeck.words, importedItems);
+      const nextDecks = {
+        ...previousDecks,
+        [currentDeckId]: { ...targetDeck, words: nextWords }
+      };
+      const estimatedBytes = new TextEncoder().encode(JSON.stringify(nextDecks)).byteLength;
+      if (estimatedBytes > 850_000) {
+        throw new Error('This import would exceed the current cloud library capacity. Import fewer rows and try again.');
+      }
+
+      applyDecksAndSave(nextDecks, currentDeckId, { changedDeckIds: [currentDeckId] });
+      return true;
+  };
+
   // 修改 App 元件內的 handleAddDeck，接收 loadDefaults 參數
   const handleAddDeck = (title, language, loadDefaults) => {
     if (!canMutateCloudData()) return;
@@ -3371,6 +3297,7 @@ const App = () => {
                   onBack={() => setView('home')} 
                   onUpdateItem={handleUpdateItem}
                   onAddItem={handleAddItem}
+                  onImportItems={handleImportItems}
                   onDeleteItem={handleDeleteItem}
                   initialFilter={vocabFilter}
                   currentLanguage={currentDeck.language}
