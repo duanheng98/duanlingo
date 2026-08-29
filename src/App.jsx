@@ -34,6 +34,7 @@ import {
   normalizeDecks
 } from './domain/decks.js';
 import { HELL_REQUIREMENTS, pickHellTask } from './domain/sessionTasks.js';
+import { isSpellingAnswerCorrect } from './domain/spelling.js';
 import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
@@ -495,10 +496,9 @@ const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage 
   const specialCharacters = getSpecialCharacters(targetLanguage);
   
   const check = () => {
-    // FIX: Remove spaces for lenient matching
-    const cleanInput = input.trim().toLowerCase().replace(/\s/g, '');
-    const cleanTarget = card.german.toLowerCase().replace(/\s/g, '');
-    const correct = cleanInput === cleanTarget;
+    const correct = isSpellingAnswerCorrect(input, card.german, {
+      partOfSpeech: card.partOfSpeech,
+    });
     speak(card.german, langCode); 
     onAnswer(null, correct);
   };
@@ -1623,9 +1623,9 @@ const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
     const specialCharacters = getSpecialCharacters(targetLanguage);
   
     const check = () => {
-      const cleanInput = input.trim().toLowerCase().replace(/\s/g, '');
-      const cleanTarget = card.german.toLowerCase().replace(/\s/g, '');
-      const correct = cleanInput === cleanTarget;
+      const correct = isSpellingAnswerCorrect(input, card.german, {
+        partOfSpeech: card.partOfSpeech,
+      });
       setIsCorrect(correct);
       setChecked(true);
       speak(card.german, langCode); 
