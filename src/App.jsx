@@ -36,7 +36,9 @@ import {
 import { HELL_REQUIREMENTS, pickHellTask } from './domain/sessionTasks.js';
 import { isSpellingAnswerCorrect } from './domain/spelling.js';
 import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
+import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
+import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { speak } from './services/speech.js';
 import { 
@@ -68,7 +70,8 @@ import {
   Search, 
   Sparkles,
   Move,
-  Shuffle
+  Shuffle,
+  VolumeX
 } from 'lucide-react';
 
 // --- FIREBASE CONFIGURATION ---
@@ -967,25 +970,31 @@ const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode
 
 // --- ARCADE GAMES ---
 
-const ArcadeConfig = ({ onStart, title, onBack, vocabList }) => {
+const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, countPlayableWords }) => {
     const [gameMode, setGameMode] = useState('mix');
-    const starredCount = vocabList.filter(w => w.isStarred && !w.isDeleted).length;
+    const availableWords = vocabList.filter(w => !w.isDeleted);
+    const starredWords = availableWords.filter(w => w.isStarred);
+    const availableCount = countPlayableWords ? countPlayableWords(availableWords) : availableWords.length;
+    const starredCount = countPlayableWords ? countPlayableWords(starredWords) : starredWords.length;
+    const selectedCount = gameMode === 'starred' ? starredCount : availableCount;
+    const canStart = selectedCount >= minimumWords;
 
     return (
       <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-gradient-to-br from-indigo-50 to-blue-50">
         <div className="bg-white p-8 rounded-2xl shadow-lg max-w-sm w-full animate-in zoom-in">
            <h2 className="text-2xl font-bold text-slate-800 mb-6">{title} Settings</h2>
            <div className="space-y-4 mb-8">
-             <button onClick={() => setGameMode('mix')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between ${gameMode === 'mix' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
-               <div className="text-left"><div className="font-bold text-slate-800">Mix Mode</div><div className="text-xs text-slate-500">All available words</div></div>
+             <button disabled={availableCount < minimumWords} onClick={() => setGameMode('mix')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:cursor-not-allowed disabled:opacity-50 ${gameMode === 'mix' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
+               <div className="text-left"><div className="font-bold text-slate-800">Mix Mode</div><div className="text-xs text-slate-500">{availableCount} available words</div></div>
                {gameMode === 'mix' && <CheckCircle className="w-5 h-5 text-indigo-600"/>}
              </button>
-             <button disabled={starredCount === 0} onClick={() => setGameMode('starred')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed ${gameMode === 'starred' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
+             <button disabled={starredCount < minimumWords} onClick={() => setGameMode('starred')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed ${gameMode === 'starred' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
                <div className="text-left"><div className="font-bold text-slate-800 flex items-center gap-2"><Star className="w-4 h-4 fill-yellow-400 text-yellow-400"/> Favorites Only</div><div className="text-xs text-slate-500">{starredCount} words</div></div>
                {gameMode === 'starred' && <CheckCircle className="w-5 h-5 text-indigo-600"/>}
              </button>
            </div>
-           <button onClick={() => onStart(gameMode)} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors shadow-lg">Start Game</button>
+           {!canStart && <p className="mb-4 text-sm text-amber-700">At least {minimumWords} playable {minimumWords === 1 ? 'word is' : 'words are'} required.</p>}
+           <button disabled={!canStart} onClick={() => onStart(gameMode)} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors shadow-lg disabled:cursor-not-allowed disabled:opacity-50">Start Game</button>
            <button onClick={onBack} className="mt-4 text-slate-500 text-sm hover:text-slate-800">Back</button>
         </div>
       </div>
@@ -1695,16 +1704,20 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, 
         if (gameType === 'blitz') title = "Blitz";
         if (gameType === 'reverse-blitz') title = "Reverse Blitz";
         if (gameType === 'listening') title = "Listening Challenge";
+        if (gameType === 'listening-cloze') title = "Missing Word";
         if (gameType === 'memory') title = "Memory";
         if (gameType === 'sentence') title = "Sentence Builder";
         if (gameType === 'spelling') title = "Spelling Bee";
-        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList} />;
+        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList} minimumWords={gameType === 'listening-cloze' ? 4 : 1} countPlayableWords={gameType === 'listening-cloze' ? getListeningClozeOptionCount : undefined} />;
     }
     
     let playableList = vocabList.filter(i => !i.isDeleted);
     
     if (config === 'starred') { playableList = playableList.filter(w => w.isStarred); }
-    if (playableList.length === 0) {
+    const hasPlayableWords = gameType === 'listening-cloze'
+      ? getListeningClozeOptionCount(playableList) >= 4
+      : playableList.length > 0;
+    if (!hasPlayableWords) {
         return (
             <div className="flex flex-col items-center justify-center h-full p-8 text-center">
                 <h2 className="text-xl font-bold mb-4">No words found!</h2>
@@ -1717,6 +1730,7 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, 
         case 'blitz': return <FlashcardGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
         case 'reverse-blitz': return <ReverseBlitzGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} targetLanguage={targetLanguage} />;
         case 'listening': return <ArcadeListeningGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
+        case 'listening-cloze': return <ListeningClozeGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
         case 'memory': return <MemoryMatchGame vocabList={playableList} onBack={onBack} />;
         case 'sentence': return <SentenceBuilder vocabList={playableList} onBack={onBack} />;
         case 'spelling': return <ArcadeSpellingBee vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} targetLanguage={targetLanguage} />;
@@ -2007,6 +2021,7 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
       nigate: vocabList.filter(i => i.isNigate && !i.isDeleted).length
   };
   const totalWords = stats.new + stats.learning + stats.review + stats.drifting + stats.mastered;
+  const listeningClozeWords = getListeningClozeOptionCount(vocabList);
 
   
 
@@ -2109,6 +2124,10 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
                   <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-listening')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
                       <Headphones className="w-6 h-6 text-red-500" />
                       <span className="font-bold text-slate-700 text-sm">Listening</span>
+                  </button>
+                  <button disabled={listeningClozeWords < 4} onClick={() => onStartMode('arcade-listening-cloze')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-violet-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
+                      <VolumeX className="w-6 h-6 text-violet-500" />
+                      <span className="font-bold text-slate-700 text-sm">Missing Word</span>
                   </button>
                   <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-memory')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
                       <Grid2X2 className="w-6 h-6 text-purple-500" />
