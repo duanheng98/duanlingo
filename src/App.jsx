@@ -40,6 +40,7 @@ import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
+import { primeSoftTone } from './services/softTone.js';
 import { speak } from './services/speech.js';
 import { 
   BookOpen, 
@@ -970,7 +971,7 @@ const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode
 
 // --- ARCADE GAMES ---
 
-const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, countPlayableWords }) => {
+const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, countPlayableWords, onBeforeStart }) => {
     const [gameMode, setGameMode] = useState('mix');
     const availableWords = vocabList.filter(w => !w.isDeleted);
     const starredWords = availableWords.filter(w => w.isStarred);
@@ -994,7 +995,7 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
              </button>
            </div>
            {!canStart && <p className="mb-4 text-sm text-amber-700">At least {minimumWords} playable {minimumWords === 1 ? 'word is' : 'words are'} required.</p>}
-           <button disabled={!canStart} onClick={() => onStart(gameMode)} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors shadow-lg disabled:cursor-not-allowed disabled:opacity-50">Start Game</button>
+           <button disabled={!canStart} onClick={() => { onBeforeStart?.(); onStart(gameMode); }} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors shadow-lg disabled:cursor-not-allowed disabled:opacity-50">Start Game</button>
            <button onClick={onBack} className="mt-4 text-slate-500 text-sm hover:text-slate-800">Back</button>
         </div>
       </div>
@@ -1708,7 +1709,7 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, 
         if (gameType === 'memory') title = "Memory";
         if (gameType === 'sentence') title = "Sentence Builder";
         if (gameType === 'spelling') title = "Spelling Bee";
-        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList} minimumWords={gameType === 'listening-cloze' ? 4 : 1} countPlayableWords={gameType === 'listening-cloze' ? getListeningClozeOptionCount : undefined} />;
+        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList} minimumWords={gameType === 'listening-cloze' ? 4 : 1} countPlayableWords={gameType === 'listening-cloze' ? getListeningClozeOptionCount : undefined} onBeforeStart={gameType === 'listening-cloze' ? primeSoftTone : undefined} />;
     }
     
     let playableList = vocabList.filter(i => !i.isDeleted);

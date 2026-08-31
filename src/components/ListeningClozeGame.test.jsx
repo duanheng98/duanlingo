@@ -46,14 +46,25 @@ const createAudioPlayer = () => {
   return { audioPlayer, requests }
 }
 
+const createPromptPlayer = () => {
+  const requests = []
+  const promptPlayer = vi.fn((parts, language, callbacks = {}) => {
+    const playback = { callbacks, cancel: vi.fn(), finished: Promise.resolve(), language, parts }
+    requests.push(playback)
+    return playback
+  })
+  return { promptPlayer, requests }
+}
+
 afterEach(() => {
   vi.useRealTimers()
 })
 
 describe('ListeningClozeGame', () => {
-  it('speaks the masked example and offers target-language gap answers', () => {
+  it('plays a tone-based prompt without exposing the sentence or answer', () => {
     vi.useFakeTimers()
-    const { audioPlayer, requests } = createAudioPlayer()
+    const { audioPlayer, requests: audioRequests } = createAudioPlayer()
+    const { promptPlayer, requests: promptRequests } = createPromptPlayer()
 
     render(
       <ListeningClozeGame
@@ -62,29 +73,37 @@ describe('ListeningClozeGame', () => {
         onUpdateItem={vi.fn()}
         langCode="de-DE"
         audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
         random={() => 0}
       />,
     )
 
     act(() => vi.advanceTimersByTime(500))
 
-    expect(requests[0]).toMatchObject({
+    expect(promptRequests[0]).toMatchObject({
       language: 'de-DE',
-      text: 'Der bla bla bla bellt.',
+      parts: [
+        { type: 'speech', text: 'Der' },
+        { type: 'tone' },
+        { type: 'speech', text: 'bellt.' },
+      ],
     })
+    expect(JSON.stringify(promptRequests[0].parts)).not.toMatch(/Hund|bla/i)
+    expect(audioRequests).toHaveLength(0)
     expect(screen.queryByText('Der _____ bellt.')).not.toBeInTheDocument()
     expect(screen.queryByText('Der Hund bellt.')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Hund' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Dog' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('button').filter(button => ['Hund', 'Katze', 'glücklich', 'essen'].includes(button.textContent))).toHaveLength(4)
 
-    act(() => requests[0].callbacks.onStart())
+    act(() => promptRequests[0].callbacks.onStart())
     expect(screen.getByRole('button', { name: 'Hund' })).toBeEnabled()
   })
 
   it('reveals and reinforces the full sentence after a correct answer', async () => {
     vi.useFakeTimers()
-    const { audioPlayer, requests } = createAudioPlayer()
+    const { audioPlayer, requests: audioRequests } = createAudioPlayer()
+    const { promptPlayer, requests: promptRequests } = createPromptPlayer()
     const onUpdateItem = vi.fn()
 
     render(
@@ -94,17 +113,18 @@ describe('ListeningClozeGame', () => {
         onUpdateItem={onUpdateItem}
         langCode="de-DE"
         audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
         random={() => 0}
       />,
     )
 
     act(() => vi.advanceTimersByTime(500))
-    act(() => requests[0].callbacks.onStart())
+    act(() => promptRequests[0].callbacks.onStart())
     fireEvent.click(screen.getByRole('button', { name: 'Hund' }))
 
     expect(screen.getByText('Der Hund bellt.')).toBeInTheDocument()
     expect(screen.getByText('Correct!')).toHaveAttribute('role', 'status')
-    expect(requests[1].text).toBe('Der Hund bellt.')
+    expect(audioRequests[0].text).toBe('Der Hund bellt.')
 
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(onUpdateItem).toHaveBeenCalledWith(expect.objectContaining({ id: 1, familiarity: 2 }))
@@ -113,7 +133,9 @@ describe('ListeningClozeGame', () => {
 
   it('keeps answers locked after an audio failure and ignores stale callbacks on retry', () => {
     vi.useFakeTimers()
-    const { audioPlayer, requests } = createAudioPlayer()
+    const { audioPlayer } = createAudioPlayer()
+    const { promptPlayer, requests: promptRequests } = createPromptPlayer()
+    const primeAudio = vi.fn()
 
     render(
       <ListeningClozeGame
@@ -122,36 +144,38 @@ describe('ListeningClozeGame', () => {
         onUpdateItem={vi.fn()}
         langCode="de-DE"
         audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
+        primeAudio={primeAudio}
         random={() => 0}
       />,
     )
 
     act(() => vi.advanceTimersByTime(500))
-    act(() => requests[0].callbacks.onError({ error: 'synthesis-unavailable' }))
+    act(() => promptRequests[0].callbacks.onError({ error: 'synthesis-unavailable' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Audio didn’t play.')
     expect(screen.getByRole('button', { name: 'Hund' })).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: /retry audio/i }))
-    expect(requests[0].cancel).toHaveBeenCalledOnce()
-    act(() => requests[0].callbacks.onError({ error: 'interrupted' }))
+    expect(primeAudio).toHaveBeenCalledOnce()
+    expect(promptRequests[0].cancel).toHaveBeenCalledOnce()
+    act(() => promptRequests[0].callbacks.onError({ error: 'interrupted' }))
     expect(screen.getByText('Loading sentence…')).toHaveAttribute('role', 'status')
 
-    act(() => requests[1].callbacks.onStart())
+    act(() => promptRequests[1].callbacks.onStart())
     expect(screen.getByRole('button', { name: 'Hund' })).toBeEnabled()
   })
 
   it('keeps the revealed sentence on screen until its full audio finishes', async () => {
     vi.useFakeTimers()
-    const requests = []
+    const audioRequests = []
     let finishFullSentence
     const audioPlayer = vi.fn((text, language, callbacks = {}) => {
-      const finished = requests.length === 1
-        ? new Promise(resolve => { finishFullSentence = resolve })
-        : Promise.resolve()
+      const finished = new Promise(resolve => { finishFullSentence = resolve })
       const playback = { callbacks, cancel: vi.fn(), finished, language, text }
-      requests.push(playback)
+      audioRequests.push(playback)
       return playback
     })
+    const { promptPlayer, requests: promptRequests } = createPromptPlayer()
     const onUpdateItem = vi.fn()
 
     render(
@@ -161,13 +185,14 @@ describe('ListeningClozeGame', () => {
         onUpdateItem={onUpdateItem}
         langCode="de-DE"
         audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
         random={() => 0}
         feedbackDelay={100}
       />,
     )
 
     act(() => vi.advanceTimersByTime(500))
-    act(() => requests[0].callbacks.onStart())
+    act(() => promptRequests[0].callbacks.onStart())
     fireEvent.click(screen.getByRole('button', { name: 'Hund' }))
     await act(async () => vi.advanceTimersByTimeAsync(5000))
 
@@ -183,7 +208,8 @@ describe('ListeningClozeGame', () => {
 
   it('accepts the correct option for legacy cards without ids', async () => {
     vi.useFakeTimers()
-    const { audioPlayer, requests } = createAudioPlayer()
+    const { audioPlayer } = createAudioPlayer()
+    const { promptPlayer, requests: promptRequests } = createPromptPlayer()
     const onUpdateItem = vi.fn()
     const idlessCards = cards.map(card => Object.fromEntries(
       Object.entries(card).filter(([key]) => key !== 'id'),
@@ -196,12 +222,13 @@ describe('ListeningClozeGame', () => {
         onUpdateItem={onUpdateItem}
         langCode="de-DE"
         audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
         random={() => 0}
       />,
     )
 
     act(() => vi.advanceTimersByTime(500))
-    act(() => requests[0].callbacks.onStart())
+    act(() => promptRequests[0].callbacks.onStart())
     fireEvent.click(screen.getByRole('button', { name: 'Hund' }))
     await act(async () => vi.advanceTimersByTimeAsync(1000))
 

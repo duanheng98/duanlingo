@@ -12,6 +12,8 @@ import {
   getListeningClozeEntries,
   getListeningClozeOptionCount,
 } from '../domain/listeningCloze.js'
+import { playClozePrompt } from '../services/clozeAudio.js'
+import { primeSoftTone } from '../services/softTone.js'
 import { speak } from '../services/speech.js'
 
 const INITIAL_AUDIO_DELAY_MS = 500
@@ -61,6 +63,8 @@ export const ListeningClozeGame = ({
   onUpdateItem,
   langCode,
   audioPlayer = speak,
+  promptPlayer = playClozePrompt,
+  primeAudio = primeSoftTone,
   random = Math.random,
   initialAudioDelay = INITIAL_AUDIO_DELAY_MS,
   feedbackDelay = FEEDBACK_DELAY_MS,
@@ -103,7 +107,7 @@ export const ListeningClozeGame = ({
 
     const isCurrentRequest = () => audioRequestRef.current === requestId
     try {
-      playbackRef.current = audioPlayer(entry.spokenText, langCode, {
+      playbackRef.current = promptPlayer(entry.audioParts, langCode, {
         onStart: () => {
           if (isCurrentRequest()) setSpeechStatus('ready')
         },
@@ -120,7 +124,7 @@ export const ListeningClozeGame = ({
     } catch {
       if (isCurrentRequest()) setSpeechStatus('error')
     }
-  }, [audioPlayer, langCode])
+  }, [langCode, promptPlayer])
 
   const playFullSentence = useCallback((entry) => {
     const requestId = audioRequestRef.current + 1
@@ -290,7 +294,7 @@ export const ListeningClozeGame = ({
         <button
           type="button"
           aria-label="Replay sentence with missing word"
-          onClick={() => playPrompt(currentEntry, 0)}
+          onClick={() => { primeAudio(); playPrompt(currentEntry, 0); }}
           disabled={speechStatus === 'loading' || processing}
           className="mb-3 flex h-28 w-28 items-center justify-center rounded-full border-4 border-violet-200 bg-violet-100 text-violet-600 shadow-lg transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
         >
@@ -303,9 +307,10 @@ export const ListeningClozeGame = ({
         {speechStatus === 'error' && (
           <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
             <p className="font-bold">Audio didn’t play.</p>
-            <button type="button" onClick={() => playPrompt(currentEntry, 0)} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-violet-700 hover:bg-violet-50">Retry audio</button>
+            <button type="button" onClick={() => { primeAudio(); playPrompt(currentEntry, 0); }} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-violet-700 hover:bg-violet-50">Retry audio</button>
           </div>
         )}
+        <p className="sr-only">A soft tone marks the missing word.</p>
 
         {feedback && (
           <div className={`mb-5 w-full max-w-lg rounded-2xl border-2 p-5 text-center shadow-sm ${feedback === 'correct' ? 'border-green-300 bg-green-50' : 'border-red-300 bg-red-50'}`}>

@@ -1,5 +1,5 @@
-const SPOKEN_GAP = 'bla bla bla'
 const WRITTEN_GAP = '_____'
+const AUDIO_GAP_SENTINEL = '\u0000'
 
 const NOUN_ARTICLES = new Set([
   'der', 'die', 'das',
@@ -66,7 +66,6 @@ const replaceWholeTerm = (source, term, replacement) => {
  * intentionally excluded rather than risking an audible answer or a wrong gap.
  */
 export const buildListeningCloze = (card, {
-  spokenGap = SPOKEN_GAP,
   writtenGap = WRITTEN_GAP,
 } = {}) => {
   const example = normalizeText(card?.example)
@@ -76,18 +75,28 @@ export const buildListeningCloze = (card, {
   const answerTerm = removeLeadingArticle(target, card)
   if (!answerTerm) return null
 
-  const spoken = replaceWholeTerm(example, answerTerm, spokenGap)
-  if (spoken.occurrences === 0) return null
+  const segmented = replaceWholeTerm(example, answerTerm, AUDIO_GAP_SENTINEL)
+  if (segmented.occurrences === 0) return null
 
   const written = replaceWholeTerm(example, answerTerm, writtenGap)
+  const audioParts = []
+  const speechSegments = segmented.text.split(AUDIO_GAP_SENTINEL)
+
+  speechSegments.forEach((segment, index) => {
+    const speechText = segment.trim()
+    if (/[\p{L}\p{M}\p{N}]/u.test(speechText)) {
+      audioParts.push({ type: 'speech', text: speechText })
+    }
+    if (index < speechSegments.length - 1) audioParts.push({ type: 'tone' })
+  })
 
   return {
-    answerText: spoken.firstMatch,
+    answerText: segmented.firstMatch,
+    audioParts,
     card,
     example,
     maskedText: written.text,
-    occurrences: spoken.occurrences,
-    spokenText: spoken.text,
+    occurrences: segmented.occurrences,
   }
 }
 

@@ -11,9 +11,12 @@ describe('buildListeningCloze', () => {
 
     expect(buildListeningCloze(card)).toMatchObject({
       answerText: 'Hallo',
+      audioParts: [
+        { type: 'tone' },
+        { type: 'speech', text: ', wie geht es dir?' },
+      ],
       example: 'Hallo, wie geht es dir?',
       maskedText: '_____, wie geht es dir?',
-      spokenText: 'bla bla bla, wie geht es dir?',
       occurrences: 1,
     })
   })
@@ -29,8 +32,12 @@ describe('buildListeningCloze', () => {
 
     expect(buildListeningCloze(card)).toMatchObject({
       answerText: 'Hund',
+      audioParts: [
+        { type: 'speech', text: 'Der' },
+        { type: 'tone' },
+        { type: 'speech', text: 'bellt.' },
+      ],
       maskedText: 'Der _____ bellt.',
-      spokenText: 'Der bla bla bla bellt.',
     })
   })
 
@@ -53,10 +60,16 @@ describe('buildListeningCloze', () => {
     })
 
     expect(result).toMatchObject({
+      audioParts: [
+        { type: 'speech', text: 'Mi' },
+        { type: 'tone' },
+        { type: 'speech', text: 'es tu' },
+        { type: 'tone' },
+      ],
       maskedText: 'Mi _____ es tu _____.',
       occurrences: 2,
-      spokenText: 'Mi bla bla bla es tu bla bla bla.',
     })
+    expect(JSON.stringify(result.audioParts)).not.toMatch(/casa|bla/i)
   })
 
   it('does not match a target hidden inside a longer word', () => {
