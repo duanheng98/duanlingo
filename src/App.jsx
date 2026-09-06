@@ -979,6 +979,12 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
     const starredCount = countPlayableWords ? countPlayableWords(starredWords) : starredWords.length;
     const selectedCount = gameMode === 'starred' ? starredCount : availableCount;
     const canStart = selectedCount >= minimumWords;
+    const availableSummary = countPlayableWords
+      ? `${availableWords.length} words · ${availableCount} usable answers`
+      : `${availableCount} available words`;
+    const starredSummary = countPlayableWords
+      ? `${starredWords.length} favorites · ${starredCount} usable answers`
+      : `${starredCount} words`;
 
     return (
       <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-gradient-to-br from-indigo-50 to-blue-50">
@@ -986,15 +992,20 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
            <h2 className="text-2xl font-bold text-slate-800 mb-6">{title} Settings</h2>
            <div className="space-y-4 mb-8">
              <button disabled={availableCount < minimumWords} onClick={() => setGameMode('mix')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:cursor-not-allowed disabled:opacity-50 ${gameMode === 'mix' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
-               <div className="text-left"><div className="font-bold text-slate-800">Mix Mode</div><div className="text-xs text-slate-500">{availableCount} available words</div></div>
+               <div className="text-left"><div className="font-bold text-slate-800">Mix Mode</div><div className="text-xs text-slate-500">{availableSummary}</div></div>
                {gameMode === 'mix' && <CheckCircle className="w-5 h-5 text-indigo-600"/>}
              </button>
              <button disabled={starredCount < minimumWords} onClick={() => setGameMode('starred')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed ${gameMode === 'starred' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
-               <div className="text-left"><div className="font-bold text-slate-800 flex items-center gap-2"><Star className="w-4 h-4 fill-yellow-400 text-yellow-400"/> Favorites Only</div><div className="text-xs text-slate-500">{starredCount} words</div></div>
+               <div className="text-left"><div className="font-bold text-slate-800 flex items-center gap-2"><Star className="w-4 h-4 fill-yellow-400 text-yellow-400"/> Favorites Only</div><div className="text-xs text-slate-500">{starredSummary}</div></div>
                {gameMode === 'starred' && <CheckCircle className="w-5 h-5 text-indigo-600"/>}
              </button>
            </div>
-           {!canStart && <p className="mb-4 text-sm text-amber-700">At least {minimumWords} playable {minimumWords === 1 ? 'word is' : 'words are'} required.</p>}
+           {countPlayableWords && (
+             <p className="mb-4 text-xs leading-5 text-slate-500">
+               Missing Word uses entries whose example sentence contains the vocabulary word. Four different answers are needed.
+             </p>
+           )}
+           {!canStart && <p className="mb-4 text-sm text-amber-700">At least {minimumWords} {countPlayableWords ? 'different usable answers are' : minimumWords === 1 ? 'playable word is' : 'playable words are'} required.</p>}
            <button disabled={!canStart} onClick={() => { onBeforeStart?.(); onStart(gameMode); }} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors shadow-lg disabled:cursor-not-allowed disabled:opacity-50">Start Game</button>
            <button onClick={onBack} className="mt-4 text-slate-500 text-sm hover:text-slate-800">Back</button>
         </div>

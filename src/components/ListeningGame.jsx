@@ -19,6 +19,7 @@ export const ListeningGame = ({
   const [speechStatus, setSpeechStatus] = useState('loading')
   const playbackRef = useRef(null)
   const audioRequestRef = useRef(0)
+  const timerRunningRef = useRef(false)
   const answeredRef = useRef(false)
   const onAnswerRef = useRef(onAnswer)
 
@@ -26,21 +27,27 @@ export const ListeningGame = ({
     onAnswerRef.current = onAnswer
   }, [onAnswer])
 
-  const startAudio = useCallback((voiceWaitMs) => {
+  const startAudio = useCallback((voiceWaitMs, preserveRunningTimer = timerRunningRef.current) => {
     const requestId = audioRequestRef.current + 1
     audioRequestRef.current = requestId
     playbackRef.current?.cancel?.()
     setSpeechStatus('loading')
-    setTimerRunning(false)
-    setTimeLeft(timeLimit)
+    if (!preserveRunningTimer) {
+      timerRunningRef.current = false
+      setTimerRunning(false)
+      setTimeLeft(timeLimit)
+    }
 
     const isCurrentRequest = () => audioRequestRef.current === requestId
     playbackRef.current = audioPlayer(card.german, langCode, {
       onStart: () => {
         if (!isCurrentRequest()) return
         setSpeechStatus('playing')
-        setTimeLeft(timeLimit)
-        setTimerRunning(true)
+        if (!preserveRunningTimer) {
+          timerRunningRef.current = true
+          setTimeLeft(timeLimit)
+          setTimerRunning(true)
+        }
       },
       onEnd: () => {
         if (isCurrentRequest()) setSpeechStatus('ready')
@@ -48,23 +55,31 @@ export const ListeningGame = ({
       onRetry: () => {
         if (!isCurrentRequest()) return
         setSpeechStatus('loading')
-        setTimerRunning(false)
-        setTimeLeft(timeLimit)
+        if (!preserveRunningTimer) {
+          timerRunningRef.current = false
+          setTimerRunning(false)
+          setTimeLeft(timeLimit)
+        }
       },
       onError: () => {
         if (!isCurrentRequest()) return
         setSpeechStatus('error')
-        setTimerRunning(false)
-        setTimeLeft(timeLimit)
+        if (!preserveRunningTimer) {
+          timerRunningRef.current = false
+          setTimerRunning(false)
+          setTimeLeft(timeLimit)
+        }
       },
     }, { voiceWaitMs })
   }, [audioPlayer, card.german, langCode, timeLimit])
 
   useEffect(() => {
     answeredRef.current = false
-    startAudio()
+    timerRunningRef.current = false
+    startAudio(undefined, false)
     return () => {
       audioRequestRef.current += 1
+      timerRunningRef.current = false
       playbackRef.current?.cancel?.()
     }
   }, [startAudio])
@@ -80,6 +95,7 @@ export const ListeningGame = ({
     const timeoutId = window.setTimeout(() => {
       if (answeredRef.current) return
       answeredRef.current = true
+      timerRunningRef.current = false
       setTimeLeft(0)
       setTimerRunning(false)
       onAnswerRef.current(null, false)
@@ -91,10 +107,11 @@ export const ListeningGame = ({
     }
   }, [feedbackState, timeLimit, timerRunning])
 
-  const canAnswer = (speechStatus === 'playing' || speechStatus === 'ready') && !feedbackState
+  const canAnswer = timerRunning && !feedbackState
   const answer = (optionId, isCorrect) => {
     if (!canAnswer || answeredRef.current) return
     answeredRef.current = true
+    timerRunningRef.current = false
     setTimerRunning(false)
     onAnswer(optionId, isCorrect)
   }
@@ -124,7 +141,7 @@ export const ListeningGame = ({
         </div>
       )}
 
-      {(speechStatus === 'playing' || speechStatus === 'ready') && (
+      {(timerRunning || speechStatus === 'playing' || speechStatus === 'ready') && (
         <div
           role="progressbar"
           aria-label="Time remaining"

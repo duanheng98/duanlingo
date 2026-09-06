@@ -90,6 +90,38 @@ describe('ListeningGame', () => {
     expect(latestOnAnswer).toHaveBeenCalledWith(null, false)
   })
 
+  it('keeps the original deadline when pronunciation is replayed', () => {
+    vi.useFakeTimers()
+    const { audioPlayer, requests } = createAudioPlayer()
+    const onAnswer = vi.fn()
+    render(
+      <ListeningGame
+        card={card}
+        options={options}
+        onAnswer={onAnswer}
+        feedbackState={null}
+        selectedOption={null}
+        langCode="de-DE"
+        audioPlayer={audioPlayer}
+      />,
+    )
+
+    act(() => requests[0].callbacks.onStart())
+    act(() => vi.advanceTimersByTime(2000))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
+
+    fireEvent.click(screen.getByRole('button', { name: /replay pronunciation/i }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
+    expect(screen.getByRole('button', { name: 'Dog' })).toBeEnabled()
+    act(() => requests[1].callbacks.onStart())
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
+    act(() => vi.advanceTimersByTime(1999))
+    expect(onAnswer).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(onAnswer).toHaveBeenCalledWith(null, false)
+  })
+
   it('never reveals the target text when every audio attempt fails', () => {
     vi.useFakeTimers()
     const { audioPlayer, requests } = createAudioPlayer()
