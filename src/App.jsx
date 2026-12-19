@@ -36,7 +36,7 @@ import {
 import {
   HELL_REQUIREMENTS, isStageComplete, pickHellTask, pickLearningTask, studyAnswerChanges
 } from './domain/sessionTasks.js';
-import { pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
+import { MASTERY_LEVEL, pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
 import {
   HISTORY_LIMIT, pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT
 } from './domain/sessionQueue.js';
@@ -48,6 +48,10 @@ import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
 import { speak } from './services/speech.js';
+import { playGameSound, primeGameSounds } from './services/gameSounds.js';
+import { useRoundFeedback } from './hooks/useRoundFeedback.js';
+import { ComboBadge } from './components/ComboBadge.jsx';
+import { SoundSettings } from './components/SoundSettings.jsx';
 import { 
   BookOpen, 
   Gamepad2, 
@@ -311,6 +315,8 @@ const shuffleArray = (array) => {
 // --- SUB-COMPONENTS (Session Games) ---
 
 const StudyCardPreview = ({ card, onReady, langCode }) => {
+    const pronunciation = useRef(null);
+    useEffect(() => () => pronunciation.current?.cancel?.(), []);
     return (
         <div className="flex h-full w-full overflow-y-auto p-4 animate-in fade-in zoom-in duration-300 sm:p-6">
             <div className="m-auto w-full max-w-sm rounded-2xl border-2 border-indigo-100 bg-white px-5 py-6 text-center shadow-xl sm:p-8">
@@ -323,7 +329,7 @@ const StudyCardPreview = ({ card, onReady, langCode }) => {
                     <button
                       type="button"
                       aria-label={`Play pronunciation for ${card.german}`}
-                      onClick={() => speak(card.german, langCode)}
+                      onClick={() => { pronunciation.current = speak(card.german, langCode); }}
                       className="col-start-3 grid size-11 place-items-center text-indigo-500 hover:text-indigo-700"
                     >
                       <Volume2 className="size-5"/>
@@ -356,14 +362,16 @@ const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
 
   // 點擊下方單字庫 -> 移到上方
   const handleWordClick = (word) => {
-    if (feedbackState) return; // 結算後鎖定
+    if (feedbackState) return;
+    playGameSound('pop');
     setScrambledWords(prev => prev.filter(w => w.id !== word.id));
     setSelectedWords(prev => [...prev, word]);
   };
 
   // 點擊上方已選單字 -> 移回下方
   const handleUndo = (word) => {
-    if (feedbackState) return; // 結算後鎖定
+    if (feedbackState) return;
+    playGameSound('pop');
     setSelectedWords(prev => prev.filter(w => w.id !== word.id));
     setScrambledWords(prev => [...prev, word]);
   };
@@ -379,11 +387,11 @@ const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
 
   // 根據狀態決定邊框顏色
   let containerClass = "border-slate-300 bg-slate-100";
-  if (feedbackState === 'correct') containerClass = "border-green-500 bg-green-50";
-  if (feedbackState === 'wrong') containerClass = "border-red-500 bg-red-50";
+  if (feedbackState === 'correct') containerClass = "answer-correct border-green-500 bg-green-50";
+  if (feedbackState === 'wrong') containerClass = "answer-wrong border-red-500 bg-red-50";
 
   return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-orange-500 font-bold mb-4 tracking-wider">Build the Sentence</div>
       
       {/* 題目：英文意思 */}
@@ -440,19 +448,19 @@ const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
 
 const SelectCardGame = ({ card, options, onAnswer, feedbackState, selectedOption }) => {
   return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-blue-500 font-bold mb-2 tracking-wider">Select Translation</div>
       <h2 className="text-3xl font-bold text-slate-800 mb-8">{card.english}</h2>
       <div className="grid grid-cols-1 gap-3 w-full max-w-md">
         {options.map(opt => {
            let btnClass = "bg-white border-2 border-slate-100 hover:border-blue-400 hover:bg-blue-50";
            if (feedbackState) {
-               if (opt.id === card.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800";
-               else if (opt.id === selectedOption) btnClass = "bg-red-100 border-2 border-red-500 text-red-800";
+               if (opt.id === card.id) btnClass = `bg-green-100 border-2 border-green-500 text-green-800 ${feedbackState === 'correct' ? 'answer-correct' : ''}`;
+               else if (opt.id === selectedOption) btnClass = "answer-wrong bg-red-100 border-2 border-red-500 text-red-800";
                else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
            }
            return (
-             <button key={opt.id} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>{opt.german}</button>
+             <button key={opt.id} disabled={Boolean(feedbackState)} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>{opt.german}</button>
            );
         })}
       </div>
@@ -462,19 +470,19 @@ const SelectCardGame = ({ card, options, onAnswer, feedbackState, selectedOption
 
 const ReverseSelectGame = ({ card, options, onAnswer, feedbackState, selectedOption, targetLanguage }) => {
   return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-purple-500 font-bold mb-2 tracking-wider">{targetLanguage} to English</div>
       <h2 className="text-4xl font-bold text-slate-800 mb-8">{card.german}</h2>
       <div className="grid grid-cols-1 gap-3 w-full max-w-md">
         {options.map(opt => {
            let btnClass = "bg-white border-2 border-slate-100 hover:border-purple-400 hover:bg-purple-50";
            if (feedbackState) {
-               if (opt.id === card.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800";
-               else if (opt.id === selectedOption) btnClass = "bg-red-100 border-2 border-red-500 text-red-800";
+               if (opt.id === card.id) btnClass = `bg-green-100 border-2 border-green-500 text-green-800 ${feedbackState === 'correct' ? 'answer-correct' : ''}`;
+               else if (opt.id === selectedOption) btnClass = "answer-wrong bg-red-100 border-2 border-red-500 text-red-800";
                else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
            }
            return (
-             <button key={opt.id} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>
+             <button key={opt.id} disabled={Boolean(feedbackState)} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>
                 {opt.english}
              </button>
            );
@@ -484,7 +492,7 @@ const ReverseSelectGame = ({ card, options, onAnswer, feedbackState, selectedOpt
   );
 };
 
-const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage }) => {
+const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
   const [input, setInput] = useState('');
   const specialCharacters = getSpecialCharacters(targetLanguage);
   
@@ -492,12 +500,11 @@ const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage 
     const correct = isSpellingAnswerCorrect(input, card.german, {
       partOfSpeech: card.partOfSpeech,
     });
-    speak(card.german, langCode); 
     onAnswer(null, correct);
   };
 
   return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-teal-500 font-bold mb-2 tracking-wider">Spelling</div>
       <h2 className="text-2xl font-bold text-slate-800 mb-6 italic">"{card.english}"</h2>
       
@@ -510,8 +517,8 @@ const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage 
             onKeyDown={e => e.key === 'Enter' && !feedbackState && input.trim() && check()}
             aria-label={card.partOfSpeech === 'noun' ? `Type the ${targetLanguage} article and noun` : `Type the ${targetLanguage} translation`}
             className={`w-full p-4 text-center text-xl border-2 rounded-xl outline-none mb-4 transition-all ${
-                feedbackState === 'correct' ? 'border-green-500 bg-green-50 text-green-700' :
-                feedbackState === 'wrong' ? 'border-red-500 bg-red-50 text-red-700' :
+                feedbackState === 'correct' ? 'answer-correct border-green-500 bg-green-50 text-green-700' :
+                feedbackState === 'wrong' ? 'answer-wrong border-red-500 bg-red-50 text-red-700' :
                 'border-slate-200 focus:border-teal-500'
             }`}
             placeholder={card.partOfSpeech === 'noun' ? `Type article + noun in ${targetLanguage}...` : `Type in ${targetLanguage}...`}
@@ -541,18 +548,32 @@ const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage 
 };
 
 // --- CORE SESSION CONTROLLER ---
-// Feedback can outlive a view. Only schedule UI transitions, never writes.
-const useRoundTimer = () => {
-  const timer = useRef(null);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  return (callback, delay) => {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(callback, delay);
-  };
+const PromotionNotice = ({ word, mode, langCode }) => (
+  <div role="status" className="promotion-notice pointer-events-none flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 shadow-sm ring-1 ring-emerald-200">
+    <CheckCircle aria-hidden="true" size={15} className="shrink-0" />
+    <span className="truncate" lang={langCode}>{word.german}</span>
+    <span className="shrink-0">{mode === 'learning' ? '→ Review' : 'Reviewed'}</span>
+  </div>
+);
+
+const studyFeedbackMs = (task, correct) => {
+  if (correct) return task === 'listening' ? 400 : 600;
+  if (task === 'sentence') return 3000;
+  if (task === 'spelling') return 2000;
+  return 1500;
 };
 
 const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage }) => {
-  const scheduleTransition = useRoundTimer();
+  const { combo, bestCombo, correctCount, total, perfect, answer, finish } = useRoundFeedback();
+  const [notice, setNotice] = useState(null);
+  const celebrationTimer = useRef(null);
+  useEffect(() => () => window.clearTimeout(celebrationTimer.current), []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 1400);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const [activePool, setActivePool] = useState([]);
   const [sessionStats, setSessionStats] = useState({});
   const [isFinished, setIsFinished] = useState(false);
@@ -565,7 +586,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [selectedOption, setSelectedOption] = useState(null); 
   const [activeTask, setActiveTask] = useState(null);
   const [currentOptions, setCurrentOptions] = useState([]);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const processing = useRef(false);
   const [currentCard, setCurrentCard] = useState(null);
   
   // FIX: Track current index to force unique keys for duplicate vocab instances
@@ -590,6 +611,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
       ? pool[Math.floor(Math.random() * pool.length)]
       : pickSessionCard(pool, stats, recentIds.current);
     if (!nextCard) {
+      finish();
       setIsFinished(true);
       return;
     }
@@ -601,7 +623,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     } else {
       initTaskForCard(nextCard, attempted);
     }
-  }, [initTaskForCard, mode]);
+  }, [finish, initTaskForCard, mode]);
 
   useEffect(() => {
     if (hasInitializedSession.current) return;
@@ -627,20 +649,13 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     initTaskForCard(currentCard);
   };
 
-  const handleAnswer = (optionId, isCorrect) => {
-    if (isProcessing) return;
-    setIsProcessing(true);
+  const handleAnswer = (optionId, isCorrect, playback) => {
+    if (processing.current) return;
+    processing.current = true;
 
     setFeedbackState(isCorrect ? 'correct' : 'wrong');
     setSelectedOption(optionId);
     
-    const transitionDelay = activeTask === 'sentence' ? 4000 : 1500;
-    if (activeTask === 'sentence') {
-      speak(currentCard.example || currentCard.german, langCode);
-    } else if (activeTask !== 'spelling' && activeTask !== 'listening') {
-      speak(currentCard.german, langCode);
-    }
-
     const stats = sessionStats[currentCard.id];
     const appearances = stats.appearances + 1;
     const attempted = [...stats.attempted, activeTask];
@@ -672,7 +687,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     );
     const failed = mode === 'hell' && !isCorrect;
     // In Review each planned task gets one attempt per session, including misses.
-    const retained = mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
+    const retained = !promoted && mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
       || (mode === 'review' && updatedCard && !pickReviewTask(updatedCard, attempted)));
     const nextPool = !updatedCard || promoted || failed || retained
       ? activePool.filter(card => card.id !== currentCard.id)
@@ -682,31 +697,59 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
       setShowPromotion(false);
       setFeedbackState(null);
       setSelectedOption(null);
-      setIsProcessing(false);
+      processing.current = false;
       setActivePool(nextPool);
       pickNext(nextPool, updatedStats);
     };
 
-    scheduleTransition(() => {
+    const celebration = promoted && (mode === 'hell' ||
+      (updatedCard.status === STATUS.MASTERED && updatedCard.successStreak === MASTERY_LEVEL));
+    // A routine promotion replaces the answer chime instead of adding a second
+    // sound or delaying the next question. Major milestones have their own screen.
+    const sound = promoted && !celebration ? (mode === 'learning' ? 'promoted' : 'review') : undefined;
+    answer({
+      correct: isCorrect,
+      counted: Boolean(updatedCard),
+      timeout: activeTask === 'listening' && optionId == null && !isCorrect,
+      minMs: studyFeedbackMs(activeTask, isCorrect),
+      sound,
+      langCode,
+      playback,
+      text: activeTask === 'listening' ? undefined
+        : activeTask === 'sentence' ? currentCard.example || currentCard.german : currentCard.german,
+    }, () => {
       if (promoted) {
         setPromotedIds(previous => [...previous, updatedCard]);
-        setCurrentCard(updatedCard);
-        setShowPromotion(true);
-        scheduleTransition(advance, 2000);
-        return;
+        if (celebration) {
+          playGameSound(mode === 'hell' ? 'cleared' : 'mastered');
+          setCurrentCard(updatedCard);
+          setShowPromotion(true);
+          celebrationTimer.current = window.setTimeout(advance, 1200);
+          return;
+        }
+        if (nextPool.length) setNotice(updatedCard);
       }
       if (updatedCard && failed) setFailedIds(previous => [...previous, updatedCard]);
       if (updatedCard && retained) setRetainedIds(previous => [...previous, updatedCard]);
       advance();
-    }, transitionDelay);
+    });
   };
 
   if (isFinished) {
     return (
-        <div className="flex flex-col h-full bg-slate-50 items-center justify-center p-6">
-            <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full text-center animate-in zoom-in">
-                <Trophy className="w-16 h-16 text-yellow-500 mx-auto mb-4" />
+        <div className="flex h-full flex-col items-center overflow-y-auto bg-slate-50 p-5">
+            <div className="question-enter my-auto w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-xl">
+                <div className="mx-auto mb-3 grid size-16 place-items-center rounded-2xl bg-amber-50 text-amber-500">
+                  <Trophy className="size-9" />
+                </div>
                 <h2 className="text-2xl font-bold text-slate-800 mb-2">Session Complete!</h2>
+                {total > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm font-bold text-slate-600">
+                    {perfect && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-amber-800"><Sparkles size={14} /> Perfect!</span>}
+                    <span>{correctCount}/{total} correct</span>
+                    {bestCombo >= 3 && <span className="inline-flex items-center gap-1 text-orange-700"><Flame size={15} /> Best combo {bestCombo}</span>}
+                  </div>
+                )}
                 <div className="text-left mt-6 mb-6 max-h-60 overflow-y-auto w-full">
                     {promotedIds.length > 0 && (
                         <>
@@ -761,32 +804,41 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const remainingTurns = Math.max(0, SESSION_APPEARANCE_LIMIT - sessionStats[currentCard.id].appearances);
 
   if (showPromotion) {
-      const isMasterPromotion = currentCard.status === STATUS.MASTERED;
+      const isMasterPromotion = mode !== 'hell';
       return (
-          <div className="flex flex-col h-full bg-slate-100 items-center justify-center p-6 animate-in zoom-in">
+          <div className="question-enter flex h-full flex-col items-center justify-center bg-slate-100 p-6 text-center">
               <Sparkles className={`w-24 h-24 mb-6 animate-spin-slow ${isMasterPromotion ? 'text-purple-500' : 'text-yellow-400'}`} />
               <h1 className="text-4xl font-extrabold text-slate-800 mb-2">
-                  {mode === 'hell' ? 'NIGATE Cleared!' : isMasterPromotion ? 'MASTERED!' : 'Promoted!'}
+                  {isMasterPromotion ? 'MASTERED!' : 'NIGATE Cleared!'}
               </h1>
-              <p className="text-slate-500 font-medium">{currentCard.german}</p>
+              <p lang={langCode} className="max-w-full break-words font-medium text-slate-500">{currentCard.german}</p>
               {isMasterPromotion && <p className="text-sm text-purple-600 mt-2 font-bold uppercase tracking-widest">Long Term Memory Unlocked</p>}
           </div>
       );
   }
 
   if (showPreview) {
-      return <StudyCardPreview card={currentCard} onReady={handlePreviewDone} langCode={langCode} />;
+      return (
+        <div className="relative flex h-full flex-col">
+          {notice && <div className="absolute inset-x-4 top-3 z-10 flex justify-center"><PromotionNotice word={notice} mode={mode} langCode={langCode} /></div>}
+          <StudyCardPreview card={currentCard} onReady={handlePreviewDone} langCode={langCode} />
+        </div>
+      );
   }
 
   return (
     <div className="flex flex-col h-full bg-slate-100 relative">
-       <div className="bg-white p-4 flex justify-between items-center shadow-sm z-10">
-          <button type="button" aria-label="Exit session" onClick={onComplete} className="min-h-11 min-w-11 text-slate-500 hover:text-slate-700 flex items-center justify-center"><XCircle className="w-6 h-6"/></button>
-          <div className="flex items-center gap-2">
-              {mode === 'hell' && <Flame className="w-5 h-5 text-red-500 animate-pulse" />}
-              <span className="font-bold text-slate-700 uppercase text-sm tracking-wide">{mode === 'hell' ? 'Hell Training' : `${mode} Session`}</span>
+       <div className="z-10 flex min-h-16 shrink-0 items-center gap-1 bg-white px-3 shadow-sm">
+          <button type="button" aria-label="Exit session" onClick={onComplete} className="grid size-11 shrink-0 place-items-center text-slate-500 hover:text-slate-700"><XCircle className="size-6"/></button>
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+            {notice ? <PromotionNotice key={notice.id} word={notice} mode={mode} langCode={langCode} /> : (
+              <>
+                {mode === 'hell' && <Flame className="size-5 text-red-500" />}
+                <span className="text-center text-xs font-bold uppercase tracking-wide text-slate-700 sm:text-sm">{mode === 'hell' ? 'Hell Training' : `${mode} Session`}</span>
+              </>
+            )}
           </div>
-          <div className="w-6"></div>
+          <div className="flex min-w-11 justify-end"><ComboBadge combo={combo} /></div>
        </div>
        {mode !== 'hell' && (
          <>
@@ -799,7 +851,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
            </div>
          </>
        )}
-       <div className="flex-1 p-6 flex flex-col items-center justify-center overflow-y-auto relative">
+       <div className="relative flex flex-1 flex-col items-center justify-center-safe overflow-y-auto p-5">
            {currentCard.isNigate && mode !== 'hell' && (<div className="absolute top-4 right-4 flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 px-2 py-1 rounded-full"><Skull className="w-3 h-3" /> NIGATE</div>)}
            {activeTask === 'sentence' && (
                <SessionSentenceBuilder 
@@ -813,7 +865,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
            {activeTask === 'reverseSelect' && <ReverseSelectGame key={currentCard.id + 'rev' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} targetLanguage={targetLanguage} />}
            {activeTask === 'listening' && <ListeningGame key={currentCard.id + 'lis' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} langCode={langCode}/>}
            {/* FIX: Add sessionStep to key to force reset on re-render of same word */}
-           {activeTask === 'spelling' && <SpellingGame key={currentCard.id + 'spe' + sessionStep} card={currentCard} onAnswer={handleAnswer} feedbackState={feedbackState} langCode={langCode} targetLanguage={targetLanguage}/>}
+           {activeTask === 'spelling' && <SpellingGame key={currentCard.id + 'spe' + sessionStep} card={currentCard} onAnswer={handleAnswer} feedbackState={feedbackState} targetLanguage={targetLanguage}/>}
        </div>
     </div>
   );
@@ -863,399 +915,186 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
     );
 };
 
-// 1. BLITZ (Standard German -> English)
-const FlashcardGame = ({ onBack, vocabList, onCorrect, langCode }) => {
-  const [score, setScore] = useState(0);
-  const [lives, setLives] = useState(3);
-  const [currentCard, setCurrentCard] = useState(null);
-  const [options, setOptions] = useState([]);
-  const [timeLeft, setTimeLeft] = useState(4); 
-  const [isActive, setIsActive] = useState(false);
-  const [testedWords, setTestedWords] = useState([]); 
-  const [isGameOver, setIsGameOver] = useState(false);
-  const [feedback, setFeedback] = useState(null); 
-  const [selectedOptionId, setSelectedOptionId] = useState(null);
-  const [processing, setProcessing] = useState(false);
-  const scheduleTransition = useRoundTimer();
-
-  const nextRound = useCallback(() => {
-    if (vocabList.length === 0) return;
-    const target = vocabList[Math.floor(Math.random() * vocabList.length)];
-    const distractors = vocabList.filter(i => i.id !== target.id).sort(() => 0.5 - Math.random()).slice(0, 3);
-    setCurrentCard(target);
-    setOptions(shuffleArray([target, ...distractors]));
-    setTimeLeft(4);
-    setIsActive(true);
-    setFeedback(null);
-    setSelectedOptionId(null);
-    setProcessing(false);
-  }, [vocabList]);
-
-  const handleTimeout = useCallback(() => {
-      const newLives = lives - 1;
-      setLives(newLives);
-      setTestedWords(prev => [...prev, { ...currentCard, correct: false }]);
-      if (newLives <= 0) { setIsGameOver(true); } else { nextRound(); }
-  }, [currentCard, lives, nextRound]);
-
-  useEffect(() => {
-    if (!isActive && !isGameOver && vocabList.length > 0) nextRound();
-  }, [isActive, isGameOver, nextRound, vocabList.length]);
-
-  useEffect(() => {
-      if (isActive && timeLeft > 0 && !isGameOver && !processing) {
-          const timer = setInterval(() => setTimeLeft(t => t - 0.1), 100);
-          return () => clearInterval(timer);
-      } else if (isActive && timeLeft <= 0 && !isGameOver && !processing) {
-          handleTimeout();
-      }
-  }, [handleTimeout, isActive, timeLeft, isGameOver, processing]);
-
-  const handleAnswer = (option) => {
-      if (processing) return; 
-      setProcessing(true);
-      const correct = option.id === currentCard.id;
-      if (correct) onCorrect(currentCard);
-      setSelectedOptionId(option.id);
-      setFeedback(correct ? 'correct' : 'wrong');
-      speak(currentCard.german, langCode);
-      scheduleTransition(() => {
-          setTestedWords(prev => [...prev, { ...currentCard, correct }]);
-          if (correct) {
-              setScore(s => s + 10);
-              nextRound();
-          } else {
-              const newLives = lives - 1;
-              setLives(newLives);
-              if (newLives <= 0) { setIsGameOver(true); } else { nextRound(); }
-          }
-      }, 1000); 
-  };
-
-  if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
-
-  if (isGameOver) {
-      return (
-          <div className="flex flex-col h-full bg-slate-50 items-center justify-center p-6 text-center">
-              <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full animate-in zoom-in">
-                  <Gamepad2 className="w-16 h-16 text-indigo-500 mx-auto mb-4" />
-                  <h2 className="text-3xl font-bold text-slate-800 mb-2">Game Over</h2>
-                  <div className="text-xl font-medium text-slate-600 mb-6">Final Score: {score}</div>
-                  <div className="text-left max-h-60 overflow-y-auto w-full mb-6 space-y-2">
-                       {testedWords.map((item, idx) => (
-                           <div key={idx} className={`flex justify-between items-center p-2 rounded border ${item.correct ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
-                               <div><div className="font-bold text-slate-700">{item.german}</div><div className="text-xs text-slate-500 italic">{item.english}</div></div>
-                               {item.correct ? <CheckCircle className="w-4 h-4 text-green-500"/> : <XCircle className="w-4 h-4 text-red-500"/>}
-                           </div>
-                       ))}
-                  </div>
-                  <button onClick={onBack} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors">Back to Menu</button>
-              </div>
-          </div>
-      );
-  }
-
-  return (
-      <div className="flex flex-col h-full bg-slate-100">
-          <div className="bg-white p-4 flex justify-between items-center shadow-sm">
-              <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 flex items-center justify-center"><ArrowRight className="rotate-180 w-6 h-6 text-slate-500"/></button>
-              <div role="status" aria-label={`${lives} lives remaining`} className="flex gap-1">{[...Array(3)].map((_, i) => (<Heart aria-hidden="true" key={i} className={`w-6 h-6 ${i < lives ? 'fill-red-500 text-red-500' : 'text-slate-300'}`} />))}</div>
-              <div className="font-bold text-indigo-600 text-xl">{score}</div>
-          </div>
-          <div role="progressbar" aria-label="Time remaining" aria-valuemin={0} aria-valuemax={4} aria-valuenow={Math.max(0, Math.ceil(timeLeft))} className="h-2 bg-slate-200"><div className="h-full bg-red-500 transition-all duration-100 linear" style={{ width: `${(timeLeft/4)*100}%` }}></div></div>
-          <div className="flex-1 flex flex-col justify-center p-6 items-center">
-              <h1 className="text-4xl font-bold text-slate-800 mb-8">{currentCard?.german}</h1>
-              <div className="grid grid-cols-1 gap-3 w-full max-w-md">
-                  {options.map(opt => {
-                      let btnClass = "bg-white border-2 border-slate-100 hover:bg-indigo-50 text-slate-700";
-                      if (feedback) {
-                          if (opt.id === currentCard.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800"; 
-                          else if (opt.id === selectedOptionId && feedback === 'wrong') btnClass = "bg-red-100 border-2 border-red-500 text-red-800"; 
-                          else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50"; 
-                      }
-                      return (<button key={opt.id} onClick={() => handleAnswer(opt)} disabled={processing} className={`p-4 rounded-xl shadow-sm font-medium transition-all ${btnClass}`}>{opt.english}</button>);
-                  })}
-              </div>
-          </div>
-      </div>
-  );
-};
-
-// 1.5 REVERSE BLITZ (English -> German)
-const ReverseBlitzGame = ({ onBack, vocabList, onCorrect, langCode, targetLanguage }) => {
-  const [score, setScore] = useState(0);
-  const [lives, setLives] = useState(3);
-  const [currentCard, setCurrentCard] = useState(null);
-  const [options, setOptions] = useState([]);
-  const [timeLeft, setTimeLeft] = useState(4); 
-  const [isActive, setIsActive] = useState(false);
-  const [testedWords, setTestedWords] = useState([]); 
-  const [isGameOver, setIsGameOver] = useState(false);
-  const [feedback, setFeedback] = useState(null); 
-  const [selectedOptionId, setSelectedOptionId] = useState(null);
-  const [processing, setProcessing] = useState(false);
-  const scheduleTransition = useRoundTimer();
-
-  const nextRound = useCallback(() => {
-    if (vocabList.length === 0) return;
-    const target = vocabList[Math.floor(Math.random() * vocabList.length)];
-    const distractors = vocabList.filter(i => i.id !== target.id).sort(() => 0.5 - Math.random()).slice(0, 3);
-    setCurrentCard(target);
-    setOptions(shuffleArray([target, ...distractors]));
-    setTimeLeft(4);
-    setIsActive(true);
-    setFeedback(null);
-    setSelectedOptionId(null);
-    setProcessing(false);
-  }, [vocabList]);
-
-  const handleTimeout = useCallback(() => {
-      const newLives = lives - 1;
-      setLives(newLives);
-      setTestedWords(prev => [...prev, { ...currentCard, correct: false }]);
-      if (newLives <= 0) { setIsGameOver(true); } else { nextRound(); }
-  }, [currentCard, lives, nextRound]);
-
-  useEffect(() => {
-    if (!isActive && !isGameOver && vocabList.length > 0) nextRound();
-  }, [isActive, isGameOver, nextRound, vocabList.length]);
-
-  useEffect(() => {
-      if (isActive && timeLeft > 0 && !isGameOver && !processing) {
-          const timer = setInterval(() => setTimeLeft(t => t - 0.1), 100);
-          return () => clearInterval(timer);
-      } else if (isActive && timeLeft <= 0 && !isGameOver && !processing) {
-          handleTimeout();
-      }
-  }, [handleTimeout, isActive, timeLeft, isGameOver, processing]);
-
-  const handleAnswer = (option) => {
-      if (processing) return; 
-      setProcessing(true);
-      const correct = option.id === currentCard.id;
-      if (correct) onCorrect(currentCard);
-      setSelectedOptionId(option.id);
-      setFeedback(correct ? 'correct' : 'wrong');
-      
-      // Speak the correct German word immediately for reinforcement
-      speak(currentCard.german, langCode);
-
-      scheduleTransition(() => {
-          setTestedWords(prev => [...prev, { ...currentCard, correct }]);
-          if (correct) {
-              setScore(s => s + 10);
-              nextRound();
-          } else {
-              const newLives = lives - 1;
-              setLives(newLives);
-              if (newLives <= 0) { setIsGameOver(true); } else { nextRound(); }
-          }
-      }, 1000); 
-  };
-
-  if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
-
-  if (isGameOver) {
-      return (
-          <div className="flex flex-col h-full bg-slate-50 items-center justify-center p-6 text-center">
-              <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full animate-in zoom-in">
-                  <Gamepad2 className="w-16 h-16 text-indigo-500 mx-auto mb-4" />
-                  <h2 className="text-3xl font-bold text-slate-800 mb-2">Game Over</h2>
-                  <div className="text-xl font-medium text-slate-600 mb-6">Final Score: {score}</div>
-                  <div className="text-left max-h-60 overflow-y-auto w-full mb-6 space-y-2">
-                       {testedWords.map((item, idx) => (
-                           <div key={idx} className={`flex justify-between items-center p-2 rounded border ${item.correct ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
-                               <div><div className="font-bold text-slate-700">{item.german}</div><div className="text-xs text-slate-500 italic">{item.english}</div></div>
-                               {item.correct ? <CheckCircle className="w-4 h-4 text-green-500"/> : <XCircle className="w-4 h-4 text-red-500"/>}
-                           </div>
-                       ))}
-                  </div>
-                  <button onClick={onBack} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors">Back to Menu</button>
-              </div>
-          </div>
-      );
-  }
-
-  return (
-      <div className="flex flex-col h-full bg-slate-100">
-          <div className="bg-white p-4 flex justify-between items-center shadow-sm">
-              <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 flex items-center justify-center"><ArrowRight className="rotate-180 w-6 h-6 text-slate-500"/></button>
-              <div role="status" aria-label={`${lives} lives remaining`} className="flex gap-1">{[...Array(3)].map((_, i) => (<Heart aria-hidden="true" key={i} className={`w-6 h-6 ${i < lives ? 'fill-red-500 text-red-500' : 'text-slate-300'}`} />))}</div>
-              <div className="font-bold text-indigo-600 text-xl">{score}</div>
-          </div>
-          <div role="progressbar" aria-label="Time remaining" aria-valuemin={0} aria-valuemax={4} aria-valuenow={Math.max(0, Math.ceil(timeLeft))} className="h-2 bg-slate-200"><div className="h-full bg-red-500 transition-all duration-100 linear" style={{ width: `${(timeLeft/4)*100}%` }}></div></div>
-          <div className="flex-1 flex flex-col justify-center p-6 items-center">
-              <div className="mb-2 text-xs font-bold text-slate-500 uppercase tracking-widest">Translate to {targetLanguage}</div>
-              <h1 className="text-3xl font-bold text-slate-800 mb-8 text-center">{currentCard?.english}</h1>
-              <div className="grid grid-cols-1 gap-3 w-full max-w-md">
-                  {options.map(opt => {
-                      let btnClass = "bg-white border-2 border-slate-100 hover:bg-indigo-50 text-slate-700";
-                      if (feedback) {
-                          if (opt.id === currentCard.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800"; 
-                          else if (opt.id === selectedOptionId && feedback === 'wrong') btnClass = "bg-red-100 border-2 border-red-500 text-red-800"; 
-                          else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50"; 
-                      }
-                      return (<button key={opt.id} onClick={() => handleAnswer(opt)} disabled={processing} className={`p-4 rounded-xl shadow-sm font-medium transition-all ${btnClass}`}>{opt.german}</button>);
-                  })}
-              </div>
-          </div>
-      </div>
-  );
-};
-
-// 1.6 LISTENING GAME (ARCADE)
-const ArcadeListeningGame = ({ onBack, vocabList, onCorrect, langCode }) => {
-  const [score, setScore] = useState(0);
-  const [lives, setLives] = useState(3);
-  const [currentCard, setCurrentCard] = useState(null);
-  const [options, setOptions] = useState([]);
-  const [isActive, setIsActive] = useState(false);
-  const [testedWords, setTestedWords] = useState([]); 
-  const [isGameOver, setIsGameOver] = useState(false);
-  const [feedback, setFeedback] = useState(null); 
-  const [selectedOptionId, setSelectedOptionId] = useState(null);
-  const [processing, setProcessing] = useState(false);
-  const scheduleTransition = useRoundTimer();
+// Blitz, Reverse Blitz and Listening share one answer/score flow. Key each
+// prompt by turn so retries, countdowns and playback can't leak to the next.
+const ArcadeChoiceRound = ({ gameType, vocabList, langCode, targetLanguage, onSubmit }) => {
+  const listening = gameType === 'listening';
+  const reverse = gameType === 'reverse-blitz';
+  const [{ card, options }] = useState(() => {
+    const card = vocabList[Math.floor(Math.random() * vocabList.length)];
+    const distractors = shuffleArray(vocabList.filter(item => item.id !== card.id)).slice(0, 3);
+    return { card, options: shuffleArray([card, ...distractors]) };
+  });
+  const [feedback, setFeedback] = useState(null);
+  const [timeLeft, setTimeLeft] = useState(4);
   const [speechStatus, setSpeechStatus] = useState('loading');
   const playbackRef = useRef(null);
-  const audioDelayRef = useRef(null);
 
-  const playCardAudio = useCallback((card, voiceWaitMs) => {
-    if (!card) return;
+  const playCardAudio = useCallback((voiceWaitMs) => {
     playbackRef.current?.cancel?.();
     setSpeechStatus('loading');
     playbackRef.current = speak(card.german, langCode, {
       onStart: () => setSpeechStatus('ready'),
       onRetry: () => setSpeechStatus('loading'),
-      onError: () => setSpeechStatus('error')
+      onError: () => setSpeechStatus('error'),
     }, { voiceWaitMs });
-  }, [langCode]);
-
-  const nextRound = useCallback(() => {
-    if (vocabList.length === 0) return;
-    window.clearTimeout(audioDelayRef.current);
-    playbackRef.current?.cancel?.();
-    const target = vocabList[Math.floor(Math.random() * vocabList.length)];
-    const distractors = vocabList.filter(i => i.id !== target.id).sort(() => 0.5 - Math.random()).slice(0, 3);
-    setCurrentCard(target);
-    setOptions(shuffleArray([target, ...distractors]));
-    setIsActive(true);
-    setFeedback(null);
-    setSelectedOptionId(null);
-    setProcessing(false);
-    setSpeechStatus('loading');
-    
-    // Play audio on start of round
-    audioDelayRef.current = window.setTimeout(() => {
-      playCardAudio(target);
-    }, 500);
-  }, [playCardAudio, vocabList]);
+  }, [card, langCode]);
 
   useEffect(() => {
-    if (!isActive && !isGameOver && vocabList.length > 0) nextRound();
-  }, [isActive, isGameOver, nextRound, vocabList.length]);
+    if (!listening) return;
+    playCardAudio();
+    return () => playbackRef.current?.cancel?.();
+  }, [listening, playCardAudio]);
 
-  useEffect(() => () => {
-    window.clearTimeout(audioDelayRef.current);
-    playbackRef.current?.cancel?.();
-  }, []);
+  const handleAnswer = useCallback((option) => {
+    if (feedback || (listening && speechStatus !== 'ready')) return;
+    const correct = !!option && option.id === card.id;
+    if (onSubmit(card, correct, !option, playbackRef.current)) {
+      playbackRef.current = null; // The feedback hook now owns any pending speech.
+      setFeedback({ selectedId: option?.id, timeout: !option });
+    }
+  }, [card, feedback, listening, onSubmit, speechStatus]);
 
-  const handleAnswer = (option) => {
-      if (processing) return; 
-      setProcessing(true);
-      const correct = option.id === currentCard.id;
-      if (correct) onCorrect(currentCard);
-      setSelectedOptionId(option.id);
-      setFeedback(correct ? 'correct' : 'wrong');
-      
-      // Reinforce audio
-      playbackRef.current?.cancel?.();
-      playbackRef.current = speak(currentCard.german, langCode);
+  useEffect(() => {
+    if (listening || feedback) return;
+    const deadline = Date.now() + 4000;
+    const timer = window.setInterval(() => {
+      setTimeLeft(Math.max(0, (deadline - Date.now()) / 1000));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [listening, feedback]);
 
-      scheduleTransition(() => {
-          setTestedWords(prev => [...prev, { ...currentCard, correct }]);
-          if (correct) {
-              setScore(s => s + 10);
-              nextRound();
-          } else {
-              const newLives = lives - 1;
-              setLives(newLives);
-              if (newLives <= 0) { setIsGameOver(true); } else { nextRound(); }
-          }
-      }, 1000); 
-  };
-
-  if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
-
-  if (isGameOver) {
-      return (
-          <div className="flex flex-col h-full bg-slate-50 items-center justify-center p-6 text-center">
-              <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full animate-in zoom-in">
-                  <Headphones className="w-16 h-16 text-pink-500 mx-auto mb-4" />
-                  <h2 className="text-3xl font-bold text-slate-800 mb-2">Game Over</h2>
-                  <div className="text-xl font-medium text-slate-600 mb-6">Final Score: {score}</div>
-                  <div className="text-left max-h-60 overflow-y-auto w-full mb-6 space-y-2">
-                       {testedWords.map((item, idx) => (
-                           <div key={idx} className={`flex justify-between items-center p-2 rounded border ${item.correct ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
-                               <div><div className="font-bold text-slate-700">{item.german}</div><div className="text-xs text-slate-500 italic">{item.english}</div></div>
-                               {item.correct ? <CheckCircle className="w-4 h-4 text-green-500"/> : <XCircle className="w-4 h-4 text-red-500"/>}
-                           </div>
-                       ))}
-                  </div>
-                  <button onClick={onBack} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors">Back to Menu</button>
-              </div>
-          </div>
-      );
-  }
+  useEffect(() => {
+    if (timeLeft === 0 && !feedback) handleAnswer(null);
+  }, [timeLeft, feedback, handleAnswer]);
 
   return (
-      <div className="flex flex-col h-full bg-slate-100">
-          <div className="bg-white p-4 flex justify-between items-center shadow-sm">
-              <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 flex items-center justify-center"><ArrowRight className="rotate-180 w-6 h-6 text-slate-500"/></button>
-              <div role="status" aria-label={`${lives} lives remaining`} className="flex gap-1">{[...Array(3)].map((_, i) => (<Heart aria-hidden="true" key={i} className={`w-6 h-6 ${i < lives ? 'fill-red-500 text-red-500' : 'text-slate-300'}`} />))}</div>
-              <div className="font-bold text-pink-600 text-xl">{score}</div>
-          </div>
-          
-          <div className="flex-1 flex flex-col justify-center p-6 items-center">
-              <div className="mb-2 text-xs font-bold text-slate-400 uppercase tracking-widest">Listen & Translate</div>
-              
+    <>
+      {!listening && (
+        <div role="progressbar" aria-label="Time remaining" aria-valuemin={0} aria-valuemax={4} aria-valuenow={Math.ceil(timeLeft)} className="h-2 bg-slate-200">
+          <div className="h-full bg-red-500 transition-all duration-100 ease-linear" style={{ width: `${timeLeft * 25}%` }} />
+        </div>
+      )}
+      <div className="question-enter flex flex-1 flex-col items-center overflow-y-auto p-5">
+        <div className="my-auto flex w-full max-w-md flex-col items-center">
+          {listening ? (
+            <>
+              <div className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-500">Listen &amp; Translate</div>
               <button
                 type="button"
                 aria-label="Replay pronunciation"
-                onClick={() => playCardAudio(currentCard, 0)}
-                disabled={speechStatus === 'loading' || processing}
-                className="w-32 h-32 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 mb-3 hover:scale-105 transition-transform shadow-lg border-4 border-pink-200 disabled:cursor-wait disabled:opacity-70"
+                onClick={() => playCardAudio(0)}
+                disabled={speechStatus === 'loading' || !!feedback}
+                className="mb-3 flex h-28 w-28 items-center justify-center rounded-full border-4 border-pink-200 bg-pink-100 text-pink-600 shadow-lg transition-transform hover:scale-105 disabled:opacity-70"
               >
                 {speechStatus === 'loading'
-                  ? <Loader2 aria-hidden="true" className="w-12 h-12 animate-spin" />
-                  : <Volume2 aria-hidden="true" className="w-12 h-12" />}
+                  ? <Loader2 aria-hidden="true" className="h-12 w-12 animate-spin" />
+                  : <Volume2 aria-hidden="true" className="h-12 w-12" />}
               </button>
-              {speechStatus === 'loading' && <p role="status" className="mb-5 text-sm font-bold text-pink-700">Loading pronunciation…</p>}
-              {speechStatus === 'error' && (
+              {speechStatus === 'loading' && !feedback && <p role="status" className="mb-5 text-sm font-bold text-pink-700">Loading pronunciation…</p>}
+              {speechStatus === 'error' && !feedback && (
                 <div role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
                   <p className="font-bold">Audio didn’t play.</p>
-                  <button type="button" onClick={() => playCardAudio(currentCard, 0)} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-pink-700 hover:bg-pink-50">Retry audio</button>
+                  <button type="button" onClick={() => playCardAudio(0)} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-pink-700 hover:bg-pink-50">Retry audio</button>
                 </div>
               )}
-
-              <div className="grid grid-cols-1 gap-3 w-full max-w-md">
-                  {options.map(opt => {
-                      let btnClass = "bg-white border-2 border-slate-100 hover:bg-pink-50 text-slate-700";
-                      if (feedback) {
-                          if (opt.id === currentCard.id) btnClass = "bg-green-100 border-2 border-green-500 text-green-800"; 
-                          else if (opt.id === selectedOptionId && feedback === 'wrong') btnClass = "bg-red-100 border-2 border-red-500 text-red-800"; 
-                          else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50"; 
-                      }
-                      return (<button key={opt.id} onClick={() => handleAnswer(opt)} disabled={processing || speechStatus === 'loading' || speechStatus === 'error'} className={`p-4 rounded-xl shadow-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}>{opt.english}</button>);
-                  })}
-              </div>
+            </>
+          ) : (
+            <>
+              {reverse && <div className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-500">Translate to {targetLanguage}</div>}
+              <h1 className="max-w-full break-words text-center text-3xl font-bold text-slate-800">{reverse ? card.english : card.german}</h1>
+              <div role="status" className="h-8 text-sm font-bold text-red-600">{feedback?.timeout && 'Time’s up!'}</div>
+            </>
+          )}
+          <div className="grid w-full grid-cols-1 gap-3">
+            {options.map(option => {
+              let style = 'border-slate-100 bg-white text-slate-700 hover:bg-indigo-50';
+              if (feedback) {
+                if (option.id === card.id) style = `border-green-500 bg-green-100 text-green-800 ${feedback.selectedId === card.id ? 'answer-correct' : ''}`;
+                else if (option.id === feedback.selectedId) style = 'answer-wrong border-red-500 bg-red-100 text-red-800';
+                else style = 'border-slate-100 bg-slate-50 text-slate-400 opacity-50';
+              }
+              return (
+                <button key={option.id} onClick={() => handleAnswer(option)}
+                  disabled={!!feedback || (listening && speechStatus !== 'ready')}
+                  className={`rounded-xl border-2 p-4 font-medium shadow-sm transition-colors disabled:cursor-not-allowed ${style}`}>
+                  {reverse ? option.german : option.english}
+                </button>
+              );
+            })}
           </div>
+        </div>
       </div>
+    </>
+  );
+};
+
+const ArcadeChoiceGame = ({ gameType, onBack, vocabList, onCorrect, langCode, targetLanguage }) => {
+  const [score, setScore] = useState(0);
+  const [lives, setLives] = useState(3);
+  const [testedWords, setTestedWords] = useState([]);
+  const { combo, answer, finish } = useRoundFeedback();
+  const listening = gameType === 'listening';
+
+  const handleSubmit = (card, correct, timeout, playback) => {
+    const accepted = answer({
+      correct, timeout, minMs: correct ? 400 : 1500,
+      text: listening ? undefined : card.german, langCode, playback,
+    }, () => {
+      setTestedWords(previous => [...previous, { ...card, correct }]);
+      if (correct) setScore(previous => previous + 10);
+      else {
+        setLives(lives - 1);
+        if (lives === 1) finish();
+      }
+    });
+    // Save before a possible exit. Only the local score waits for pronunciation.
+    if (accepted && correct) onCorrect(card);
+    return accepted;
+  };
+
+  if (lives === 0) {
+    return (
+      <div className="flex h-full flex-col items-center overflow-y-auto bg-slate-50 p-6 text-center">
+        <div className="my-auto w-full max-w-md rounded-2xl bg-white p-8 shadow-xl">
+          {listening ? <Headphones className="mx-auto mb-4 h-16 w-16 text-pink-500" /> : <Gamepad2 className="mx-auto mb-4 h-16 w-16 text-indigo-500" />}
+          <h2 className="mb-2 text-3xl font-bold text-slate-800">Game Over</h2>
+          <div className="mb-6 text-xl font-medium text-slate-600">Final Score: {score}</div>
+          <div className="mb-6 max-h-60 space-y-2 overflow-y-auto text-left">
+            {testedWords.map((item, index) => (
+              <div key={index} className={`flex items-center justify-between rounded border p-2 ${item.correct ? 'border-green-100 bg-green-50' : 'border-red-100 bg-red-50'}`}>
+                <div>
+                  <div className="font-bold text-slate-700">{item.german}</div>
+                  <div className="text-xs italic text-slate-500">{item.english}</div>
+                </div>
+                {item.correct ? <CheckCircle aria-label="Correct" className="h-4 w-4 text-green-500"/> : <XCircle aria-label="Incorrect" className="h-4 w-4 text-red-500"/>}
+              </div>
+            ))}
+          </div>
+          <button onClick={onBack} className="w-full rounded-xl bg-slate-800 py-3 font-bold text-white hover:bg-slate-900">Back to Menu</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col bg-slate-100">
+      <div className="flex items-center justify-between bg-white p-4 shadow-sm">
+        <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="flex min-h-11 min-w-11 items-center justify-center"><ArrowRight className="h-6 w-6 rotate-180 text-slate-500"/></button>
+        <div role="status" aria-label={`${lives} lives remaining`} className="flex gap-1">
+          {[0, 1, 2].map(index => <Heart aria-hidden="true" key={index} className={`h-6 w-6 ${index < lives ? 'fill-red-500 text-red-500' : 'text-slate-300'}`} />)}
+        </div>
+        <ComboBadge combo={combo} />
+        <div aria-label={`${score} points`} className={`text-xl font-bold ${listening ? 'text-pink-600' : 'text-indigo-600'}`}>{score}</div>
+      </div>
+      <ArcadeChoiceRound key={testedWords.length} gameType={gameType} vocabList={vocabList} langCode={langCode} targetLanguage={targetLanguage} onSubmit={handleSubmit} />
+    </div>
   );
 };
 
 // 2. MEMORY MATCH
 const MemoryMatchGame = ({ onBack, vocabList }) => {
+  const { combo, answer, finish, reset } = useRoundFeedback();
   const [cards, setCards] = useState([]);
   const [flippedIndices, setFlippedIndices] = useState([]);
   const [matchedIds, setMatchedIds] = useState([]); 
@@ -1277,6 +1116,7 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
 
   const initializeGame = useCallback(() => {
     if (vocabList.length === 0) return;
+    reset();
     const learnedWords = vocabList.filter(w => (w.familiarity || 0) > 0);
     const sourceList = learnedWords.length >= 8 ? learnedWords : vocabList;
     const targetCount = getMemoryTargetCount(sourceList.length);
@@ -1292,7 +1132,7 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
     setIsGameOver(false);
     setPreviewCount(10);
     setGamePhase('preview');
-  }, [vocabList]);
+  }, [reset, vocabList]);
 
   useEffect(() => {
     if (gamePhase === 'init') initializeGame();
@@ -1306,22 +1146,21 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
     const newFlipped = [...flippedIndices, index];
     setFlippedIndices(newFlipped);
     
-    if (newFlipped.length === 2) {
-      const firstCard = cards[newFlipped[0]];
-      const secondCard = cards[newFlipped[1]];
-      if (firstCard.id === secondCard.id) {
-        setTimeout(() => {
-          setMatchedIds(prev => {
-            const newMatched = [...prev, firstCard.id];
-            if (newMatched.length === cards.length / 2) setIsGameOver(true);
-            return newMatched;
-          });
-          setFlippedIndices([]);
-        }, 500);
-      } else {
-        setTimeout(() => setFlippedIndices([]), 1000);
-      }
+    if (newFlipped.length === 1) {
+      playGameSound('flip');
+      return;
     }
+    const firstId = cards[newFlipped[0]].id;
+    const correct = firstId === cards[index].id;
+    answer({ correct, minMs: correct ? 400 : 1000, sound: correct ? 'match' : 'wrong' }, () => {
+      setFlippedIndices([]);
+      if (!correct) return;
+      setMatchedIds(previous => [...previous, firstId]);
+      if (matchedIds.length + 1 === cards.length / 2) {
+        finish();
+        setIsGameOver(true);
+      }
+    });
   };
 
   if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
@@ -1345,7 +1184,7 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
       <div className="bg-white p-4 flex justify-between items-center shadow-sm z-10">
         <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 text-slate-500 hover:text-slate-800 flex items-center justify-center"><ArrowRight className="rotate-180 w-5 h-5"/></button>
         <div className="flex items-center gap-2 bg-purple-50 px-4 py-1 rounded-full"><Move className="w-4 h-4 text-purple-600" /><span className="font-mono font-bold text-purple-800">{flipCount}</span></div>
-        <div className="w-5"></div>
+        <div className="min-w-11"><ComboBadge combo={combo} /></div>
       </div>
       {gamePhase === 'preview' && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-20 bg-slate-800/80 text-white px-6 py-2 rounded-full font-bold backdrop-blur-sm animate-pulse">
@@ -1382,9 +1221,9 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
 };
 
 // 3. SENTENCE BUILDER
-const SentenceBuilder = ({ onBack, vocabList }) => {
+const SentenceBuilder = ({ onBack, vocabList, langCode }) => {
+  const { combo, answer } = useRoundFeedback();
   const [currentSentenceIndex, setCurrentSentenceIndex] = useState(0);
-  const [targetSentence, setTargetSentence] = useState(null);
   const [scrambledWords, setScrambledWords] = useState([]);
   const [selectedWords, setSelectedWords] = useState([]);
   const [feedback, setFeedback] = useState(null); 
@@ -1393,42 +1232,39 @@ const SentenceBuilder = ({ onBack, vocabList }) => {
     [vocabList]
   );
 
+  const targetSentence = validSentences[currentSentenceIndex % validSentences.length];
+  const example = targetSentence?.example.trim().replace(/\s+/g, ' ');
+
   useEffect(() => {
-    if (validSentences.length === 0) return;
-    const item = validSentences[currentSentenceIndex % validSentences.length];
-    if (item) {
-        const words = item.example.split(' ');
-        setTargetSentence(item);
-        setScrambledWords(shuffleArray(words.map((word, idx) => ({ id: idx, text: word }))));
-        setSelectedWords([]);
-        setFeedback(null);
-    }
-  }, [currentSentenceIndex, validSentences]);
+    if (!example) return;
+    setScrambledWords(shuffleArray(example.split(' ').map((text, id) => ({ id, text }))));
+    setSelectedWords([]);
+    setFeedback(null);
+  }, [currentSentenceIndex, example]);
 
   const handleWordClick = (word) => {
-    if (feedback === 'correct') return;
+    if (feedback) return;
+    playGameSound('pop');
     setScrambledWords(prev => prev.filter(w => w.id !== word.id));
     setSelectedWords(prev => [...prev, word]);
   };
 
   const handleUndo = (word) => {
-    if (feedback === 'correct') return;
+    if (feedback) return;
+    playGameSound('pop');
     setSelectedWords(prev => prev.filter(w => w.id !== word.id));
     setScrambledWords(prev => [...prev, word]);
   };
 
   const checkAnswer = () => {
-    const currentString = selectedWords.map(w => w.text).join(' ');
-    if (targetSentence && currentString === targetSentence.example) {
-      setFeedback('correct');
-    } else {
-      setFeedback('wrong');
-      setTimeout(() => setFeedback(null), 1500);
-    }
-  };
-
-  const nextSentence = () => {
-    setCurrentSentenceIndex(prev => prev + 1);
+    if (feedback) return;
+    const correct = selectedWords.map(word => word.text).join(' ') === example;
+    // Keep an incorrect arrangement available for another try.
+    const accepted = answer({ correct, minMs: correct ? 400 : 3000, text: example, langCode }, () => {
+      if (correct) setCurrentSentenceIndex(previous => previous + 1);
+      else setFeedback(null);
+    });
+    if (accepted) setFeedback(correct ? 'correct' : 'wrong');
   };
 
   if (validSentences.length === 0) {
@@ -1445,10 +1281,10 @@ const SentenceBuilder = ({ onBack, vocabList }) => {
     <div className="flex flex-col h-full bg-slate-50">
       <div className="bg-white p-4 shadow-sm flex items-center justify-between">
         <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 text-slate-600 flex items-center justify-center"><ArrowRight className="rotate-180 w-5 h-5"/></button>
-        <span className="font-bold text-slate-700">Sentence Builder</span>
-        <div className="w-5"></div>
+        <span className="text-center font-bold text-slate-700">Sentence Builder</span>
+        <div className="min-w-11"><ComboBadge combo={combo} /></div>
       </div>
-      <div className="flex-1 p-6 flex flex-col items-center overflow-y-auto">
+      <div key={currentSentenceIndex} className="question-enter flex-1 p-6 flex flex-col items-center overflow-y-auto">
         <div className="w-full bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8 text-center">
           <p className="text-sm text-slate-500 uppercase font-bold mb-2">Build this sentence</p>
           <p className="text-xl text-indigo-900 italic">"{targetSentence?.english}"</p>
@@ -1456,16 +1292,21 @@ const SentenceBuilder = ({ onBack, vocabList }) => {
              <p className="mt-2 text-xs text-slate-400">Uses word: <span className="font-bold">{targetSentence.german}</span></p>
           )}
         </div>
-        <div className={`w-full min-h-[120px] bg-slate-100 rounded-xl p-4 mb-6 flex flex-wrap gap-2 content-start transition-colors border-2 ${feedback === 'correct' ? 'border-green-400 bg-green-50' : feedback === 'wrong' ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}>
+        <div className={`w-full min-h-[120px] rounded-xl p-4 mb-6 flex flex-wrap gap-2 content-start transition-colors border-2 ${feedback === 'correct' ? 'answer-correct border-green-400 bg-green-50' : feedback === 'wrong' ? 'answer-wrong border-red-400 bg-red-50' : 'border-slate-300 bg-slate-100'}`}>
           {selectedWords.length === 0 && <span className="text-slate-400 w-full text-center mt-8 select-none">Tap words below to build</span>}
           {selectedWords.map(word => (
-            <button key={word.id} onClick={() => handleUndo(word)} className="bg-white px-3 py-2 rounded-lg shadow-sm text-slate-800 font-medium hover:bg-red-50 hover:text-red-600 transition-colors animate-in fade-in zoom-in duration-200">
+            <button key={word.id} disabled={!!feedback} onClick={() => handleUndo(word)} className="bg-white px-3 py-2 rounded-lg shadow-sm text-slate-800 font-medium hover:bg-red-50 hover:text-red-600 transition-colors animate-in fade-in zoom-in duration-200">
               {word.text}
             </button>
           ))}
         </div>
-        <div className="h-8 mb-4">
-          {feedback === 'wrong' && <span className="text-red-500 font-bold flex items-center gap-2"><XCircle className="w-4 h-4"/> Incorrect order</span>}
+        <div role="status" className="mb-4 min-h-8 text-center">
+          {feedback === 'wrong' && (
+            <>
+              <span className="flex items-center justify-center gap-2 font-bold text-red-600"><XCircle className="size-4"/> Incorrect order</span>
+              <p lang={langCode} className="mt-1 font-medium text-slate-800">{example}</p>
+            </>
+          )}
           {feedback === 'correct' && <span className="text-green-600 font-bold flex items-center gap-2"><CheckCircle className="w-4 h-4"/> Correct! Well done!</span>}
         </div>
         <div className="flex flex-wrap gap-3 justify-center mb-8">
@@ -1476,11 +1317,7 @@ const SentenceBuilder = ({ onBack, vocabList }) => {
           ))}
         </div>
         <div className="mt-auto w-full">
-          {feedback === 'correct' ? (
-            <button onClick={nextSentence} className="w-full bg-green-500 text-white py-3 rounded-xl font-bold shadow-lg hover:bg-green-600 transition-all flex justify-center items-center gap-2">Next Sentence <ArrowRight className="w-5 h-5"/></button>
-          ) : (
-            <button onClick={checkAnswer} disabled={scrambledWords.length > 0 || selectedWords.length === 0} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold shadow-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-900 transition-all">Check Answer</button>
-          )}
+          <button onClick={checkAnswer} disabled={!!feedback || scrambledWords.length > 0 || selectedWords.length === 0} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold shadow-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-900 transition-all">Check Answer</button>
         </div>
       </div>
     </div>
@@ -1488,7 +1325,8 @@ const SentenceBuilder = ({ onBack, vocabList }) => {
 };
 
 // 4. SPELLING BEE
-const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
+const ArcadeSpellingInput = ({ vocabList, onAnswer, targetLanguage }) => {
+    const [card] = useState(() => vocabList[Math.floor(Math.random() * vocabList.length)]);
     const [input, setInput] = useState('');
     const [checked, setChecked] = useState(false);
     const [isCorrect, setIsCorrect] = useState(false);
@@ -1498,18 +1336,17 @@ const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
       const correct = isSpellingAnswerCorrect(input, card.german, {
         partOfSpeech: card.partOfSpeech,
       });
+      if (!onAnswer(card, correct)) return;
       setIsCorrect(correct);
       setChecked(true);
-      speak(card.german, langCode); 
-      onAnswer(correct);
     };
   
     return (
-      <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+      <div className="question-enter flex flex-col items-center w-full">
         <div className="text-sm uppercase text-teal-500 font-bold mb-2 tracking-wider">Spelling</div>
         <h2 className="text-2xl font-bold text-slate-800 mb-6 italic">"{card.english}"</h2>
         <div className="relative w-full max-w-md">
-            <input autoFocus value={input} disabled={checked} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && !checked && input.trim() && check()} aria-label={card.partOfSpeech === 'noun' ? `Type the ${targetLanguage} article and noun` : `Type the ${targetLanguage} translation`} className={`w-full p-4 text-center text-xl border-2 rounded-xl outline-none mb-4 transition-all ${checked ? isCorrect ? 'border-green-500 bg-green-50 text-green-700' : 'border-red-500 bg-red-50 text-red-700' : 'border-slate-200 focus:border-teal-500'}`} placeholder={card.partOfSpeech === 'noun' ? `Type article + noun in ${targetLanguage}...` : `Type in ${targetLanguage}...`} />
+            <input autoFocus value={input} disabled={checked} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && !checked && input.trim() && check()} aria-label={card.partOfSpeech === 'noun' ? `Type the ${targetLanguage} article and noun` : `Type the ${targetLanguage} translation`} className={`w-full p-4 text-center text-xl border-2 rounded-xl outline-none mb-4 transition-all ${checked ? isCorrect ? 'answer-correct border-green-500 bg-green-50 text-green-700' : 'answer-wrong border-red-500 bg-red-50 text-red-700' : 'border-slate-200 focus:border-teal-500'}`} placeholder={card.partOfSpeech === 'noun' ? `Type article + noun in ${targetLanguage}...` : `Type in ${targetLanguage}...`} />
             {checked && <div className={`absolute right-4 top-4 ${isCorrect ? 'text-green-500' : 'text-red-500'}`}>{isCorrect ? <CheckCircle className="w-6 h-6"/> : <XCircle className="w-6 h-6"/>}</div>}
         </div>
         {checked && !isCorrect && <div className="text-red-500 font-bold mb-4 animate-in fade-in">Correct: {card.german}</div>}
@@ -1521,37 +1358,27 @@ const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
 
 const ArcadeSpellingBee = ({ onBack, vocabList, onCorrect, langCode, targetLanguage }) => {
     const [score, setScore] = useState(0);
-    const [card, setCard] = useState(null);
     const [turnCount, setTurnCount] = useState(0);
-    const scheduleTransition = useRoundTimer();
+    const { combo, answer } = useRoundFeedback();
 
-    const next = useCallback(() => { 
-        setCard(vocabList[Math.floor(Math.random() * vocabList.length)]);
-        setTurnCount(c => c + 1); 
-    }, [vocabList]);
-
-    useEffect(() => { if(!card && vocabList.length > 0) next(); }, [card, next, vocabList]);
-
-    const handleAnswer = (correct) => {
-        if (correct) onCorrect(card);
-        scheduleTransition(() => {
-            if (correct) setScore(s => s + 20);
-            next();
-        }, 2000);
+    const handleAnswer = (card, correct) => {
+        const accepted = answer({ correct, minMs: correct ? 400 : 2000, text: card.german, langCode }, () => {
+            if (correct) setScore(previous => previous + 20);
+            setTurnCount(previous => previous + 1);
+        });
+        if (accepted && correct) onCorrect(card);
+        return accepted;
     };
-
-    if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
-    if (!card) return null;
 
     return (
         <div className="flex flex-col h-full bg-slate-50">
             <div className="p-4 flex justify-between items-center">
                 <button type="button" aria-label="Back to arcade menu" onClick={onBack} className="min-h-11 min-w-11 flex items-center justify-center"><ArrowRight className="rotate-180 w-6 h-6"/></button>
+                <ComboBadge combo={combo} />
                 <div className="font-bold text-teal-600">Score: {score}</div>
             </div>
             <div className="flex-1 flex items-center justify-center p-4">
-                {/* Use combined Key to force re-render on every turn */}
-                <ArcadeSpellingInput key={`${card.id}-${turnCount}`} card={card} onAnswer={handleAnswer} langCode={langCode} targetLanguage={targetLanguage}/>
+                <ArcadeSpellingInput key={turnCount} vocabList={vocabList} onAnswer={handleAnswer} targetLanguage={targetLanguage}/>
             </div>
         </div>
     );
@@ -1587,12 +1414,12 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onCorrect, langCode, tar
         );
     }
     switch(gameType) {
-        case 'blitz': return <FlashcardGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} />;
-        case 'reverse-blitz': return <ReverseBlitzGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} targetLanguage={targetLanguage} />;
-        case 'listening': return <ArcadeListeningGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} />;
+        case 'blitz':
+        case 'reverse-blitz':
+        case 'listening': return <ArcadeChoiceGame gameType={gameType} vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} targetLanguage={targetLanguage} />;
         case 'listening-cloze': return <ListeningClozeGame vocabList={playableList} onBack={onBack} onUpdateItem={onCorrect} langCode={langCode} />;
         case 'memory': return <MemoryMatchGame vocabList={playableList} onBack={onBack} />;
-        case 'sentence': return <SentenceBuilder vocabList={playableList} onBack={onBack} />;
+        case 'sentence': return <SentenceBuilder vocabList={playableList} onBack={onBack} langCode={langCode} />;
         case 'spelling': return <ArcadeSpellingBee vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} targetLanguage={targetLanguage} />;
         default: return <div>Unknown Game</div>;
     }
@@ -1890,12 +1717,12 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
 
   return (
       <div className="flex flex-col h-full bg-slate-50">
-          <div className="bg-indigo-700 p-6 pb-12 rounded-b-[2.5rem] shadow-xl text-white relative overflow-hidden">
+          <div className="bg-indigo-700 px-4 pt-5 pb-12 sm:px-6 rounded-b-[2.5rem] shadow-xl text-white relative overflow-hidden">
               <div className="absolute top-0 right-0 p-4 opacity-10"><Languages className="w-32 h-32" /></div>
               
               {/* Header Navigation */}
               <div className="flex justify-between items-start relative z-10 mb-6">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 sm:gap-3">
                       {/* Switch Deck Button */}
                       <button 
                         onClick={onSwitchDeck}
@@ -1906,7 +1733,7 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
                       </button>
                       
                       <div>
-                          <h1 className="text-2xl font-extrabold tracking-tight">DuanLingo</h1>
+                          <h1 className="text-xl font-extrabold tracking-tight min-[360px]:text-2xl">DuanLingo</h1>
                           <p className="text-indigo-200 text-sm font-medium opacity-80">
                             {currentLanguage || 'German'}
                           </p>
@@ -1914,7 +1741,8 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
                   </div>
 
                   {/* User Profile / Login */}
-                  <div>
+                  <div className="flex items-center gap-1">
+                      <SoundSettings />
                       {user && !user.isAnonymous ? (
                           <button type="button" aria-label="Switch account or log out" onClick={onLogout} className="group relative min-h-11 min-w-11 flex items-center justify-center">
                               <img 
@@ -3058,7 +2886,7 @@ const App = () => {
     <div className="w-full max-w-md h-full md:h-[90dvh] bg-white md:rounded-[2rem] overflow-hidden shadow-2xl relative flex flex-col">
         
         {isSaving && (
-            <div role="status" className="absolute top-4 right-4 z-50 bg-white/90 backdrop-blur text-indigo-700 text-xs font-bold px-3 py-1 rounded-full shadow-sm flex items-center gap-2 border border-indigo-100 animate-in fade-in slide-in-from-top-2">
+            <div role="status" className="pointer-events-none absolute bottom-3 right-3 z-50 flex items-center gap-2 rounded-full border border-indigo-100 bg-white/90 px-3 py-1 text-xs font-bold text-indigo-700 shadow-sm backdrop-blur">
                 <Loader2 className="w-3 h-3 animate-spin" /> Saving...
             </div>
         )}
@@ -3106,7 +2934,10 @@ const App = () => {
           {view === 'home' && (
               <Dashboard 
                   vocabList={vocabList} 
-                  onStartMode={setView} 
+                  onStartMode={mode => {
+                    if (mode !== 'vocab') primeGameSounds();
+                    setView(mode);
+                  }}
                   onOpenVocab={handleOpenVocab}
                   user={user} 
                   currentLanguage={currentDeck.language}

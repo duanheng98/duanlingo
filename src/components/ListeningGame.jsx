@@ -98,7 +98,8 @@ export const ListeningGame = ({
       timerRunningRef.current = false
       setTimeLeft(0)
       setTimerRunning(false)
-      onAnswerRef.current(null, false)
+      onAnswerRef.current(null, false, playbackRef.current)
+      playbackRef.current = null
     }, timeLimit * 1000)
 
     return () => {
@@ -113,11 +114,12 @@ export const ListeningGame = ({
     answeredRef.current = true
     timerRunningRef.current = false
     setTimerRunning(false)
-    onAnswer(optionId, isCorrect)
+    onAnswer(optionId, isCorrect, playbackRef.current)
+    playbackRef.current = null
   }
 
   return (
-    <div className="flex flex-col items-center w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+    <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-pink-500 font-bold mb-6 tracking-wider">Listening Challenge</div>
       <button
         type="button"
@@ -131,10 +133,10 @@ export const ListeningGame = ({
           : <Volume2 aria-hidden="true" className="w-10 h-10" />}
       </button>
 
-      {speechStatus === 'loading' && (
+      {!feedbackState && speechStatus === 'loading' && (
         <p role="status" className="mb-3 text-sm font-bold text-pink-700">Loading pronunciation…</p>
       )}
-      {speechStatus === 'error' && (
+      {!feedbackState && speechStatus === 'error' && (
         <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
           <p className="font-bold">Audio didn’t play.</p>
           <button type="button" onClick={() => startAudio(0)} className="mt-1 min-h-11 rounded-lg px-4 font-bold text-pink-700 hover:bg-pink-50">Retry audio</button>
@@ -158,8 +160,8 @@ export const ListeningGame = ({
         {options.map(option => {
           let buttonClass = 'bg-white border-2 border-slate-100 hover:border-pink-400 hover:bg-pink-50'
           if (feedbackState) {
-            if (option.id === card.id) buttonClass = 'bg-green-100 border-2 border-green-500 text-green-800'
-            else if (option.id === selectedOption) buttonClass = 'bg-red-100 border-2 border-red-500 text-red-800'
+            if (option.id === card.id) buttonClass = `bg-green-100 border-2 border-green-500 text-green-800 ${feedbackState === 'correct' ? 'answer-correct' : ''}`
+            else if (option.id === selectedOption) buttonClass = 'answer-wrong bg-red-100 border-2 border-red-500 text-red-800'
             else buttonClass = 'bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50'
           }
 

@@ -48,7 +48,7 @@ describe('ListeningGame', () => {
     expect(onAnswer).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
     expect(onAnswer).toHaveBeenCalledOnce()
-    expect(onAnswer).toHaveBeenCalledWith(null, false)
+    expect(onAnswer).toHaveBeenCalledWith(null, false, requests.at(-1))
   })
 
   it('does not restart the timer when the parent supplies a new callback', () => {
@@ -87,7 +87,7 @@ describe('ListeningGame', () => {
 
     act(() => vi.advanceTimersByTime(1))
     expect(firstOnAnswer).not.toHaveBeenCalled()
-    expect(latestOnAnswer).toHaveBeenCalledWith(null, false)
+    expect(latestOnAnswer).toHaveBeenCalledWith(null, false, requests.at(-1))
   })
 
   it('keeps the original deadline when pronunciation is replayed', () => {
@@ -119,7 +119,7 @@ describe('ListeningGame', () => {
     act(() => vi.advanceTimersByTime(1999))
     expect(onAnswer).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
-    expect(onAnswer).toHaveBeenCalledWith(null, false)
+    expect(onAnswer).toHaveBeenCalledWith(null, false, requests.at(-1))
   })
 
   it('never reveals the target text when every audio attempt fails', () => {
@@ -177,7 +177,7 @@ describe('ListeningGame', () => {
     act(() => vi.advanceTimersByTime(3999))
     expect(onAnswer).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
-    expect(onAnswer).toHaveBeenCalledWith(null, false)
+    expect(onAnswer).toHaveBeenCalledWith(null, false, requests.at(-1))
   })
 
   it('retries audio without an obsolete request changing the new state', () => {

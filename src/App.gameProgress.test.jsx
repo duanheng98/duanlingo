@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.jsx'
+import { speak } from './services/speech.js'
 
 const cloud = vi.hoisted(() => ({
   user: { uid: 'player', isAnonymous: true },
@@ -28,7 +29,11 @@ vi.mock('firebase/firestore', () => ({
   },
 }))
 vi.mock('./services/speech.js', () => ({
-  speak: (_word, _language, callbacks) => callbacks?.onStart?.(),
+  speak: vi.fn((_word, _language, callbacks) => {
+    callbacks?.onStart?.()
+    callbacks?.onEnd?.()
+    return { cancel: vi.fn(), finished: Promise.resolve({ status: 'completed' }) }
+  }),
 }))
 
 const DAY = 24 * 60 * 60 * 1000
@@ -48,6 +53,16 @@ const snapshot = (currentDeckId, decks) => act(() => {
 const click = name => fireEvent.click(screen.getByRole('button', { name }))
 const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const lastSavedWord = () => cloud.setDoc.mock.lastCall[1].decks.a.words[0]
+
+const holdNextPronunciation = () => {
+  const { promise, resolve } = Promise.withResolvers()
+  const cancel = vi.fn()
+  speak.mockImplementationOnce((_word, _language, callbacks) => {
+    callbacks?.onStart?.()
+    return { cancel, finished: promise }
+  })
+  return { cancel, end: () => act(async () => resolve({ status: 'completed' })) }
+}
 
 const answerReverse = () => click(bread.english)
 
@@ -74,7 +89,7 @@ const answerTask = async () => {
     task = screen.queryByText('Listening Challenge') ? 'listening' : 'reverseSelect'
     click(bread.english)
   }
-  await advance(task === 'sentence' ? 4000 : 1500)
+  await advance(task === 'listening' ? 400 : 600)
   return task
 }
 
@@ -87,11 +102,132 @@ describe('game progress', () => {
     fireEvent.click(screen.getByText('Deck A'))
     await advance(0)
     cloud.setDoc.mockClear()
+    speak.mockReset()
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('records a double tap once and skips the full-screen promotion after 600 ms', async () => {
+    click(/Learning Mode/)
+    answerReverse()
+    answerReverse()
+    await advance(599)
+    expect(screen.queryByText('Session Complete!')).not.toBeInTheDocument()
+    await advance(1)
+    expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+    expect(cloud.setDoc).toHaveBeenCalledOnce()
+    expect(speak).toHaveBeenCalledOnce()
+    expect(lastSavedWord()).toMatchObject({ status: 2, successStreak: 0 })
+  })
+
+  it('lets the next question accept an answer while a promotion is visible', async () => {
+    const words = [bread, { ...bread, id: 2, german: 'das Haus', english: 'house' }]
+    snapshot('a', { a: { ...german, words } })
+    click(/Learning Mode/)
+    const currentWord = () => words.find(word => screen.queryByRole('heading', { name: word.german }))
+    const first = currentWord()
+    click(first.english)
+    await advance(600)
+    expect(screen.getByText('→ Review')).toBeInTheDocument()
+    const second = currentWord()
+    expect(second.id).not.toBe(first.id)
+    click(second.english)
+    await advance(600)
+    expect(screen.getByText('2/2 correct')).toBeInTheDocument()
+    expect(screen.getByText('Promoted / Cleared (2)')).toBeInTheDocument()
+  })
+
+  it('waits for the listening prompt to finish after a quick answer without replaying it', async () => {
+    const word = { ...bread, learningProgress: { select: 2, reverseSelect: 1, listening: 1 } }
+    snapshot('a', { a: { ...german, words: [word] } })
+    const prompt = holdNextPronunciation()
+    click(/Learning Mode/)
+    click(bread.english)
+    await advance(900)
+    expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
+    expect(prompt.cancel).not.toHaveBeenCalled()
+    await prompt.end()
+    expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+    expect(speak).toHaveBeenCalledOnce()
+  })
+
+  it('stops pronunciation on exit and ignores a late completion without losing the answer', async () => {
+    const speech = holdNextPronunciation()
+    click(/Learning Mode/)
+    answerReverse()
+    await advance(700)
+    expect(lastSavedWord()).toMatchObject({ status: 2 })
+    click('Exit session')
+    expect(speech.cancel).toHaveBeenCalled()
+    await speech.end()
+    await advance(4000)
+    expect(screen.getByText('Learning Mode')).toBeInTheDocument()
+    expect(cloud.setDoc).toHaveBeenCalledOnce()
+    expect(speak).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the correction visible for three seconds when a sentence is wrong', async () => {
+    const word = { ...bread, status: 3, reviewPlan: ['sentence', 'select', 'spelling'] }
+    snapshot('a', { a: { ...german, words: [word] } })
+    click(/Review Mode/)
+    for (const word of ['Brot', 'Das', 'ist', 'frisch.']) click(word)
+    click('Check Answer')
+    await advance(2999)
+    expect(screen.getByText('Correct: Das Brot ist frisch.')).toBeInTheDocument()
+    expect(speak.mock.calls[0][0]).toBe(bread.example)
+    await advance(1)
+    expect(screen.getByText('Select Translation')).toBeInTheDocument()
+  })
+
+  it('keeps the original four-second listening deadline and pauses 1.5 seconds after a timeout', async () => {
+    const word = { ...bread, status: 3, reviewPlan: ['listening', 'select', 'spelling'] }
+    snapshot('a', { a: { ...german, words: [word] } })
+    click(/Review Mode/)
+    await advance(3999)
+    expect(cloud.setDoc).not.toHaveBeenCalled()
+    await advance(1)
+    expect(lastSavedWord()).toMatchObject({ cumulativeFailures: 1 })
+    await advance(1499)
+    expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
+    await advance(1)
+    expect(screen.getByText('Select Translation')).toBeInTheDocument()
+    expect(cloud.setDoc).toHaveBeenCalledOnce()
+  })
+
+  it('shows a live combo and a perfect result without adding delays to a three-question review', async () => {
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 3 }] } })
+    click(/Review Mode/)
+    answerReverse()
+    await advance(600)
+    click(bread.english)
+    await advance(399)
+    expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
+    await advance(1)
+    answerSpelling()
+    expect(screen.getByText('3 Combo')).toBeInTheDocument()
+    await advance(600)
+    expect(screen.getByText('Perfect!')).toBeInTheDocument()
+    expect(screen.getByText('Promoted / Cleared (1)')).toBeInTheDocument()
+    expect(screen.queryByText(/Retained/)).not.toBeInTheDocument()
+    expect(cloud.setDoc).toHaveBeenCalledTimes(3)
+    expect(lastSavedWord()).toMatchObject({ status: 2, successStreak: 1 })
+  })
+
+  it('celebrates a NIGATE clear for 1.2 seconds without dropping a pending review', async () => {
+    const word = { ...bread, status: 3, isNigate: true, hellProgress: { spelling: 2, listening: 2 } }
+    snapshot('a', { a: { ...german, words: [word] } })
+    click(/Hell Training/)
+    answerSpelling()
+    await advance(600)
+    expect(screen.getByText('NIGATE Cleared!')).toBeInTheDocument()
+    await advance(1199)
+    expect(screen.getByText('NIGATE Cleared!')).toBeInTheDocument()
+    await advance(1)
+    expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+    expect(lastSavedWord()).toMatchObject({ status: 3, isNigate: false })
   })
 
   it('previews a new word once and spreads its five learning tasks over two sessions', async () => {
@@ -131,7 +267,13 @@ describe('game progress', () => {
       expect(tasks[level < 3 ? 2 : 0]).toBe('spelling')
       expect(lastSavedWord()).toMatchObject({ status: level < 2 ? 2 : 4, successStreak: level + 1 })
       completedAt = lastSavedWord().lastReviewed
-      await advance(2000)
+      if (level === 2) {
+        expect(screen.getByText('MASTERED!')).toBeInTheDocument()
+        await advance(1199)
+        expect(screen.getByText('MASTERED!')).toBeInTheDocument()
+        await advance(1)
+      }
+      expect(screen.getByText('Session Complete!')).toBeInTheDocument()
       click('Back to Dashboard')
     }
   })
@@ -165,10 +307,13 @@ describe('game progress', () => {
     snapshot('a', { a: { ...german, words: [{ ...bread, status: 3, successStreak: 3 }] } })
     click(/Review Mode/)
     answerSpelling('wrong')
-    await advance(1500)
+    await advance(1999)
+    expect(screen.getByText('Correct: das Brot')).toBeInTheDocument()
+    await advance(1)
     await answerTask()
     await answerTask()
     expect(screen.getByText('Retained (1)')).toBeInTheDocument()
+    expect(screen.queryByText('Perfect!')).not.toBeInTheDocument()
     expect(lastSavedWord()).toMatchObject({ status: 3, successStreak: 3, cumulativeFailures: 1 })
 
     click('Back to Dashboard')
@@ -283,6 +428,99 @@ describe('game progress', () => {
 
     expect(lastSavedWord()).toMatchObject({ isDeleted: true, learningProgress: { reverseSelect: 1 } })
     expect(screen.queryByRole('button', { name: 'Delete das Brot' })).not.toBeInTheDocument()
+  })
+
+  it('paces Blitz at 400 ms for a hit and 1500 ms after a four-second timeout', async () => {
+    click('Blitz')
+    click('Start Game')
+    const option = () => screen.getByRole('button', { name: bread.english })
+    fireEvent.click(option())
+    await advance(399)
+    expect(option()).toBeDisabled()
+    await advance(1)
+    expect(option()).toBeEnabled()
+    await advance(3999)
+    expect(option()).toBeEnabled()
+    await advance(1)
+    expect(option()).toBeDisabled()
+    await advance(1499)
+    expect(option()).toBeDisabled()
+    await advance(1)
+    expect(option()).toBeEnabled()
+    expect(screen.getByLabelText('2 lives remaining')).toBeInTheDocument()
+    expect(cloud.setDoc).toHaveBeenCalledOnce()
+  })
+
+  it('gives Memory one combo hit per match and resets the streak on play again', async () => {
+    const words = [
+      bread,
+      { ...bread, id: 2, german: 'das Haus', english: 'house' },
+      { ...bread, id: 3, german: 'die Katze', english: 'cat' },
+    ]
+    snapshot('a', { a: { ...german, words } })
+    click('Memory')
+    click('Start Game')
+    // Memorize each button's position during the preview, independent of shuffling.
+    const pairs = words.map(word => [word.german, word.english].map(name => screen.getByRole('button', { name })))
+    await advance(10000)
+    expect(screen.getAllByRole('button', { name: /Hidden memory card/ })).toHaveLength(6)
+    for (const [index, [first, second]] of pairs.entries()) {
+      fireEvent.click(first)
+      fireEvent.click(second)
+      await advance(399)
+      if (index === 2) expect(screen.getByText('3 Combo')).toBeInTheDocument()
+      else expect(screen.queryByText(/\d+ Combo/)).not.toBeInTheDocument()
+      await advance(1)
+    }
+    expect(screen.getByText('Total Flips: 6')).toBeInTheDocument()
+    click('Play Again')
+    expect(screen.queryByText('3 Combo')).not.toBeInTheDocument()
+    expect(screen.getByText('Memorize! 10s')).toBeInTheDocument()
+    expect(cloud.setDoc).not.toHaveBeenCalled()
+  })
+
+  it('allows a sentence retry, then waits for pronunciation and advances without an extra click', async () => {
+    click('Sentence')
+    click('Start Game')
+    const words = bread.example.split(' ')
+    for (const word of [...words].reverse()) click(word)
+    click('Check Answer')
+    await advance(2999)
+    expect(screen.getByText('Incorrect order')).toBeInTheDocument()
+    expect(screen.getByText(bread.example)).toBeInTheDocument()
+    expect(speak).toHaveBeenCalledExactlyOnceWith(bread.example, 'de-DE')
+    await advance(1)
+    for (const word of words) click(word) // Undo the incorrect arrangement.
+    for (const word of words) click(word)
+    const pronunciation = holdNextPronunciation()
+    click('Check Answer')
+    await advance(3000)
+    expect(speak).toHaveBeenCalledWith(bread.example, 'de-DE')
+    expect(screen.getByText('Correct! Well done!')).toBeInTheDocument()
+    await pronunciation.end()
+    expect(screen.getByText('Tap words below to build')).toBeInTheDocument()
+    expect(cloud.setDoc).not.toHaveBeenCalled()
+  })
+
+  it('resets the spelling combo on a miss and leaves the correction visible for two seconds', async () => {
+    click('Spelling')
+    click('Start Game')
+    for (let streak = 1; streak <= 3; streak++) {
+      answerSpelling()
+      await advance(399)
+      expect(screen.getByRole('textbox')).toBeDisabled()
+      await advance(1)
+      expect(screen.getByRole('textbox')).toBeEnabled()
+    }
+    expect(screen.getByText('3 Combo')).toBeInTheDocument()
+    answerSpelling('wrong')
+    expect(screen.queryByText('3 Combo')).not.toBeInTheDocument()
+    await advance(1999)
+    expect(screen.getByText('Correct: das Brot')).toBeInTheDocument()
+    await advance(1)
+    expect(screen.getByRole('textbox')).toBeEnabled()
+    expect(cloud.setDoc).toHaveBeenCalledTimes(3)
+    expect(lastSavedWord()).toMatchObject({ familiarity: 3 })
   })
 
   it('keeps spelling progress and a favorite change made immediately after leaving the arcade', async () => {

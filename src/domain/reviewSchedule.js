@@ -9,7 +9,7 @@ export const STATUS = Object.freeze({
 
 const DAY = 24 * 60 * 60 * 1000
 const INTERVAL_DAYS = [1, 2, 3, 5, 8, 13, 21, 30]
-const MASTERY_LEVEL = 3
+export const MASTERY_LEVEL = 3
 
 // Keep successStreak as the persisted review level. Older mastered words may
 // lack a streak, but must keep their level when they become due.

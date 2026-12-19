@@ -124,11 +124,51 @@ describe('ListeningClozeGame', () => {
 
     expect(screen.getByText('Der Hund bellt.')).toBeInTheDocument()
     expect(screen.getByText('Correct!')).toHaveAttribute('role', 'status')
-    expect(audioRequests[0].text).toBe('Der Hund bellt.')
-
-    await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(onUpdateItem).toHaveBeenCalledWith(expect.objectContaining({ id: 1, familiarity: 2 }))
+    await act(async () => vi.advanceTimersByTimeAsync(399))
+    expect(audioRequests[0].text).toBe('Der Hund bellt.')
+    expect(screen.getByLabelText('0 points')).toBeInTheDocument()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(onUpdateItem).toHaveBeenCalledOnce()
     expect(screen.getByLabelText('10 points')).toBeInTheDocument()
+  })
+
+  it('lets an in-progress prompt finish before speaking the solution and keeps mistakes visible', async () => {
+    vi.useFakeTimers()
+    const { audioPlayer } = createAudioPlayer()
+    const { promptPlayer, requests } = createPromptPlayer()
+    const onUpdateItem = vi.fn()
+    render(
+      <ListeningClozeGame
+        vocabList={cards}
+        onBack={vi.fn()}
+        onUpdateItem={onUpdateItem}
+        langCode="de-DE"
+        audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
+        random={() => 0}
+      />,
+    )
+    act(() => vi.advanceTimersByTime(100))
+    let finishPrompt
+    requests[0].finished = new Promise(resolve => { finishPrompt = resolve })
+    act(() => requests[0].callbacks.onStart())
+    fireEvent.click(screen.getByRole('button', { name: 'Katze' }))
+    await act(async () => vi.advanceTimersByTimeAsync(700))
+    expect(requests[0].cancel).not.toHaveBeenCalled()
+    expect(audioPlayer).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Katze' })).toBeDisabled()
+
+    await act(async () => {
+      finishPrompt({ status: 'completed' })
+      await vi.advanceTimersByTimeAsync(799)
+    })
+    expect(audioPlayer).toHaveBeenCalledWith('Der Hund bellt.', 'de-DE')
+    expect(screen.getByText('Der Hund bellt.')).toBeInTheDocument()
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByLabelText('2 lives remaining')).toBeInTheDocument()
+    expect(onUpdateItem).not.toHaveBeenCalled()
   })
 
   it('keeps answers locked after an audio failure and ignores stale callbacks on retry', () => {
@@ -196,13 +236,42 @@ describe('ListeningClozeGame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hund' }))
     await act(async () => vi.advanceTimersByTimeAsync(5000))
 
-    expect(onUpdateItem).not.toHaveBeenCalled()
+    expect(onUpdateItem).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('0 points')).toBeInTheDocument()
     expect(screen.getByText('Der Hund bellt.')).toBeInTheDocument()
 
     await act(async () => {
       finishFullSentence({ status: 'completed' })
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
     })
+    expect(onUpdateItem).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('10 points')).toBeInTheDocument()
+  })
+
+  it('keeps the accepted answer but cancels pending prompt and reinforcement when leaving', async () => {
+    vi.useFakeTimers()
+    const { audioPlayer } = createAudioPlayer()
+    const { promptPlayer, requests } = createPromptPlayer()
+    const onUpdateItem = vi.fn()
+    const view = render(
+      <ListeningClozeGame
+        vocabList={cards}
+        onBack={vi.fn()}
+        onUpdateItem={onUpdateItem}
+        langCode="de-DE"
+        audioPlayer={audioPlayer}
+        promptPlayer={promptPlayer}
+        random={() => 0}
+      />,
+    )
+    act(() => vi.advanceTimersByTime(100))
+    act(() => requests[0].callbacks.onStart())
+    fireEvent.click(screen.getByRole('button', { name: 'Hund' }))
+    expect(onUpdateItem).toHaveBeenCalledOnce()
+    view.unmount()
+    await act(async () => vi.advanceTimersByTimeAsync(4000))
+    expect(requests[0].cancel).toHaveBeenCalledOnce()
+    expect(audioPlayer).not.toHaveBeenCalled()
     expect(onUpdateItem).toHaveBeenCalledOnce()
   })
 

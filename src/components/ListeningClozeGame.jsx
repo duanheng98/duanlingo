@@ -15,9 +15,10 @@ import {
 import { playClozePrompt } from '../services/clozeAudio.js'
 import { primeSoftTone } from '../services/softTone.js'
 import { speak } from '../services/speech.js'
+import { useRoundFeedback } from '../hooks/useRoundFeedback.js'
+import { ComboBadge } from './ComboBadge.jsx'
 
-const INITIAL_AUDIO_DELAY_MS = 500
-const FEEDBACK_DELAY_MS = 1000
+const INITIAL_AUDIO_DELAY_MS = 100
 
 const optionLabel = option => option.label ?? option.answerText ?? option.card.german
 
@@ -67,12 +68,12 @@ export const ListeningClozeGame = ({
   primeAudio = primeSoftTone,
   random = Math.random,
   initialAudioDelay = INITIAL_AUDIO_DELAY_MS,
-  feedbackDelay = FEEDBACK_DELAY_MS,
+  feedbackDelay,
 }) => {
   const eligibleEntries = useMemo(() => getListeningClozeEntries(vocabList), [vocabList])
   const eligibleAnswerCount = useMemo(() => getListeningClozeOptionCount(vocabList), [vocabList])
   const entriesRef = useRef(eligibleEntries)
-  const onUpdateItemRef = useRef(onUpdateItem)
+  const { combo, answer, finish, reset } = useRoundFeedback()
   const [score, setScore] = useState(0)
   const [lives, setLives] = useState(3)
   const [currentEntry, setCurrentEntry] = useState(null)
@@ -81,17 +82,13 @@ export const ListeningClozeGame = ({
   const [isGameOver, setIsGameOver] = useState(false)
   const [feedback, setFeedback] = useState(null)
   const [selectedEntry, setSelectedEntry] = useState(null)
-  const [processing, setProcessing] = useState(false)
   const [speechStatus, setSpeechStatus] = useState('loading')
   const lastEntryRef = useRef(null)
   const playbackRef = useRef(null)
   const audioRequestRef = useRef(0)
   const audioDelayRef = useRef(null)
-  const roundTransitionRef = useRef(null)
-  const roundCompletionRef = useRef(0)
 
   entriesRef.current = eligibleEntries
-  onUpdateItemRef.current = onUpdateItem
 
   const cancelPlayback = useCallback(() => {
     audioRequestRef.current += 1
@@ -126,23 +123,8 @@ export const ListeningClozeGame = ({
     }
   }, [langCode, promptPlayer])
 
-  const playFullSentence = useCallback((entry) => {
-    const requestId = audioRequestRef.current + 1
-    audioRequestRef.current = requestId
-    playbackRef.current?.cancel?.()
-    try {
-      playbackRef.current = audioPlayer(entry.example, langCode)
-      return Promise.resolve(playbackRef.current?.finished).catch(() => undefined)
-    } catch {
-      playbackRef.current = null
-      return Promise.resolve()
-    }
-  }, [audioPlayer, langCode])
-
   const startRound = useCallback(() => {
     window.clearTimeout(audioDelayRef.current)
-    window.clearTimeout(roundTransitionRef.current)
-    roundCompletionRef.current += 1
     cancelPlayback()
 
     const entries = entriesRef.current
@@ -163,7 +145,6 @@ export const ListeningClozeGame = ({
     setOptions(makeOptions(target, entries, random))
     setFeedback(null)
     setSelectedEntry(null)
-    setProcessing(false)
     setSpeechStatus('loading')
 
     audioDelayRef.current = window.setTimeout(() => {
@@ -172,40 +153,31 @@ export const ListeningClozeGame = ({
   }, [cancelPlayback, initialAudioDelay, playPrompt, random])
 
   useEffect(() => {
+    reset()
     if (eligibleAnswerCount >= 4) startRound()
 
     return () => {
       window.clearTimeout(audioDelayRef.current)
-      window.clearTimeout(roundTransitionRef.current)
-      roundCompletionRef.current += 1
       cancelPlayback()
     }
-  }, [cancelPlayback, eligibleAnswerCount, startRound])
+  }, [cancelPlayback, eligibleAnswerCount, reset, startRound])
 
   const handleAnswer = (option) => {
-    if (processing || feedback || speechStatus !== 'ready' || !currentEntry) return
+    if (feedback || speechStatus !== 'ready' || !currentEntry) return
 
     const correct = sameEntry(option, currentEntry)
-    setProcessing(true)
-    setSelectedEntry(option)
-    setFeedback(correct ? 'correct' : 'wrong')
-    const completionId = roundCompletionRef.current + 1
-    roundCompletionRef.current = completionId
-    const speechFinished = playFullSentence(currentEntry)
-    const minimumFeedbackTime = new Promise(resolve => {
-      roundTransitionRef.current = window.setTimeout(resolve, feedbackDelay)
-    })
-
-    Promise.all([speechFinished, minimumFeedbackTime]).then(() => {
-      if (roundCompletionRef.current !== completionId) return
+    const accepted = answer({
+      correct,
+      minMs: feedbackDelay ?? (correct ? 400 : 1500),
+      playback: playbackRef.current,
+      text: currentEntry.example,
+      langCode,
+      speakFn: audioPlayer,
+    }, () => {
       setTestedEntries(previous => [...previous, { correct, entry: currentEntry }])
 
       if (correct) {
         setScore(previous => previous + 10)
-        onUpdateItemRef.current?.({
-          ...currentEntry.card,
-          familiarity: Math.min(5, (currentEntry.card.familiarity || 0) + 1),
-        })
         startRound()
         return
       }
@@ -213,11 +185,24 @@ export const ListeningClozeGame = ({
       const nextLives = Math.max(0, lives - 1)
       setLives(nextLives)
       if (nextLives === 0) {
+        finish()
         setIsGameOver(true)
       } else {
         startRound()
       }
     })
+    if (!accepted) return
+    // Let feedback finish the prompt before it plays the revealed sentence.
+    audioRequestRef.current += 1
+    playbackRef.current = null
+    setSelectedEntry(option)
+    setFeedback(correct ? 'correct' : 'wrong')
+    if (correct) {
+      onUpdateItem?.({
+        ...currentEntry.card,
+        familiarity: Math.min(5, (currentEntry.card.familiarity || 0) + 1),
+      })
+    }
   }
 
   if (eligibleAnswerCount < 4) {
@@ -273,7 +258,7 @@ export const ListeningClozeGame = ({
     )
   }
 
-  const canAnswer = speechStatus === 'ready' && !processing && !feedback
+  const canAnswer = speechStatus === 'ready' && !feedback
 
   return (
     <div className="flex h-full flex-col bg-slate-100">
@@ -286,17 +271,18 @@ export const ListeningClozeGame = ({
             <Heart aria-hidden="true" key={index} className={`h-6 w-6 ${index < lives ? 'fill-red-500 text-red-500' : 'text-slate-300'}`} />
           ))}
         </div>
+        <ComboBadge combo={combo} />
         <div aria-label={`${score} points`} className="text-xl font-bold text-violet-600">{score}</div>
       </div>
 
-      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-6">
-        <div className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Listen &amp; Fill</div>
+      <div key={testedEntries.length} className="question-enter flex flex-1 flex-col items-center overflow-y-auto p-6">
+        <div className="mb-2 mt-auto text-xs font-bold uppercase tracking-widest text-slate-500">Listen &amp; Fill</div>
         <button
           type="button"
           aria-label="Replay sentence with missing word"
           onClick={() => { primeAudio(); playPrompt(currentEntry, 0); }}
-          disabled={speechStatus === 'loading' || processing}
-          className="mb-3 flex h-28 w-28 items-center justify-center rounded-full border-4 border-violet-200 bg-violet-100 text-violet-600 shadow-lg transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
+          disabled={speechStatus === 'loading' || !!feedback}
+          className="mb-3 flex h-28 w-28 shrink-0 items-center justify-center rounded-full border-4 border-violet-200 bg-violet-100 text-violet-600 shadow-lg transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
         >
           {speechStatus === 'loading'
             ? <Loader2 aria-hidden="true" className="h-11 w-11 animate-spin" />
@@ -325,12 +311,12 @@ export const ListeningClozeGame = ({
           </div>
         )}
 
-        <div className="grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="mb-auto grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
           {options.map(option => {
             let buttonClass = 'border-slate-100 bg-white text-slate-700 hover:border-violet-400 hover:bg-violet-50'
             if (feedback) {
-              if (sameEntry(option, currentEntry)) buttonClass = 'border-green-500 bg-green-100 text-green-800'
-              else if (sameEntry(option, selectedEntry)) buttonClass = 'border-red-500 bg-red-100 text-red-800'
+              if (sameEntry(option, currentEntry)) buttonClass = 'answer-correct border-green-500 bg-green-100 text-green-800'
+              else if (sameEntry(option, selectedEntry)) buttonClass = 'answer-wrong border-red-500 bg-red-100 text-red-800'
               else buttonClass = 'border-slate-100 bg-slate-50 text-slate-400 opacity-50'
             }
 
