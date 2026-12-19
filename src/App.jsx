@@ -552,7 +552,18 @@ const SpellingGame = ({ card, onAnswer, feedbackState, langCode, targetLanguage 
 };
 
 // --- CORE SESSION CONTROLLER ---
-const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode, targetLanguage }) => {
+// Feedback can outlive a view. Only schedule UI transitions, never writes.
+const useRoundTimer = () => {
+  const timer = useRef(null);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (callback, delay) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(callback, delay);
+  };
+};
+
+const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage }) => {
+  const scheduleTransition = useRoundTimer();
   const [activePool, setActivePool] = useState([]);
   const [sessionStats, setSessionStats] = useState({});
   const [isFinished, setIsFinished] = useState(false);
@@ -697,161 +708,84 @@ const SessionController = ({ vocabList, mode, onComplete, onUpdateItem, langCode
     setFeedbackState(isCorrect ? 'correct' : 'wrong');
     setSelectedOption(optionId);
     
-    // set the time between the questions (the time to pronounce the answer)
-    let transitionDelay = 1500; 
-
-
+    const transitionDelay = activeTask === 'sentence' ? 4000 : 1500;
     if (activeTask === 'sentence') {
-        speak(currentCard.example || currentCard.german, langCode);
-        transitionDelay = 4000; 
-        
+      speak(currentCard.example || currentCard.german, langCode);
     } else if (activeTask !== 'spelling' && activeTask !== 'listening') {
-        speak(currentCard.german, langCode);
-        transitionDelay = 1500;
+      speak(currentCard.german, langCode);
     }
 
-    setTimeout(() => {
-        const stats = sessionStats[currentCard.id] || { failures: 0, appearances: 0 };
-        const newAppearances = stats.appearances + 1;
-        const currentFailures = (stats.failures || 0) + (isCorrect ? 0 : 1);
-        const updatedStats = { ...sessionStats, [currentCard.id]: { failures: currentFailures, appearances: newAppearances } };
-        setSessionStats(updatedStats);
+    const stats = sessionStats[currentCard.id];
+    const appearances = stats.appearances + 1;
+    const updatedStats = { ...sessionStats, [currentCard.id]: { appearances } };
+    setSessionStats(updatedStats);
 
-        let updatedCard = {
-          ...currentCard,
-          learningProgress: { ...currentCard.learningProgress },
-          reviewProgress: { ...currentCard.reviewProgress },
-          hellProgress: { ...currentCard.hellProgress },
-          lastInteraction: Date.now()
-        };
-        let nextPool = [...activePool];
-        
-        if (mode === 'hell') {
-            if (isCorrect) {
-                if (activeTask === 'spelling') updatedCard.hellProgress.spelling++;
-                if (activeTask === 'listening') updatedCard.hellProgress.listening++;
-                
-                if (
-                  updatedCard.hellProgress.spelling >= HELL_REQUIREMENTS.spelling
-                  && updatedCard.hellProgress.listening >= HELL_REQUIREMENTS.listening
-                ) {
-                    updatedCard.isNigate = false;
-                    updatedCard.hellProgress = { spelling: 0, listening: 0 };
-
-                    updatedCard.cumulativeFailures = 0;
-
-                    if (updatedCard.status > STATUS.LEARNING) {
-                      updatedCard.status = STATUS.REVIEW;
-                    }
-                    nextPool = nextPool.filter(c => c.id !== updatedCard.id);
-                    setPromotedIds(prev => [...prev, updatedCard]);
-                    onUpdateItem(updatedCard);
-                    setCurrentCard(updatedCard);
-                    setShowPromotion(true);
-                    setTimeout(() => {
-                        setShowPromotion(false);
-                        setFeedbackState(null);
-                        setSelectedOption(null);
-                        setIsProcessing(false);
-                        setActivePool(nextPool);
-                        pickNext(nextPool, updatedStats);
-                    }, 2000);
-                    return;
-                } else {
-                    onUpdateItem(updatedCard);
-                    nextPool = nextPool.map(c => c.id === updatedCard.id ? updatedCard : c);
-                }
-            } else {
-                updatedCard.hellProgress = { spelling: 0, listening: 0 };
-                nextPool = nextPool.filter(c => c.id !== updatedCard.id);
-                setFailedIds(prev => [...prev, updatedCard]);
-                onUpdateItem(updatedCard);
-            }
-        } else {
-            if (isCorrect) {
-               if (mode === 'learning') {
-                   if (activeTask === 'sentence') updatedCard.learningProgress.sentence++;
-                   if (activeTask === 'select') updatedCard.learningProgress.select++;
-                   if (activeTask === 'listening') updatedCard.learningProgress.listening++;
-                   if (activeTask === 'spelling') updatedCard.learningProgress.spelling++;
-                   if (updatedCard.status === STATUS.NEW) updatedCard.status = STATUS.LEARNING;
-               } else if (mode === 'review') {
-                   if (activeTask === 'select') updatedCard.reviewProgress.select++;
-                   if (activeTask === 'spelling') updatedCard.reviewProgress.spelling++;
-                   if (activeTask === 'reverseSelect') {
-                    updatedCard.reviewProgress.reverseSelect = (updatedCard.reviewProgress.reverseSelect || 0) + 1;
-                }
-                   if (activeTask === 'sentence') {
-                  updatedCard.reviewProgress.sentence = (updatedCard.reviewProgress.sentence || 0) + 1;
-             }
-               }
-            } else {
-                updatedCard.cumulativeFailures = (updatedCard.cumulativeFailures || 0) + 1;
-
-                if (updatedCard.cumulativeFailures >= 2 && !updatedCard.isNigate) {
-                  updatedCard.isNigate = true;
-                  updatedCard.successStreak = 0; // Reset streak on Nigate
-                }
-            }
-
-            
-
-            const isPromoted = isCorrect && checkPromotion(updatedCard);
-            const isSessionMax = newAppearances >= SESSION_APPEARANCE_LIMIT;
-            
-            nextPool = activePool.map(c => c.id === updatedCard.id ? updatedCard : c);
-
-            if (isPromoted) {
-                nextPool = nextPool.filter(c => c.id !== updatedCard.id);
-                let changes = { lastReviewed: Date.now() };
-                
-                // --- NEW MASTER PROMOTION LOGIC ---
-                if (mode === 'learning') {
-                    // Promotion from Learning always goes to Review, streak starts at 0
-                    changes.status = STATUS.REVIEW;
-                    changes.successStreak = 0;
-                } else if (mode === 'review') {
-                    // Promotion from Review checks streak
-                    const currentStreak = (updatedCard.successStreak || 0) + 1;
-                    changes.successStreak = currentStreak;
-                    
-                    // The 3-Step Master Rule
-                    if (currentStreak >= 3) {
-                        changes.status = STATUS.MASTERED;
-                    } else {
-                        changes.status = STATUS.REVIEW;
-                    }
-                }
-                
-                const finalCard = { ...updatedCard, ...changes };
-                onUpdateItem(finalCard);
-                setPromotedIds(prev => [...prev, finalCard]);
-                setCurrentCard(finalCard);
-                setShowPromotion(true);
-                setTimeout(() => {
-                    setShowPromotion(false);
-                    setFeedbackState(null);
-                    setSelectedOption(null);
-                    setIsProcessing(false);
-                    setActivePool(nextPool);
-                    pickNext(nextPool, updatedStats);
-                }, 2000);
-                return;
-            }
-
-            onUpdateItem(updatedCard);
-
-            if (isSessionMax) {
-                 nextPool = nextPool.filter(c => c.id !== updatedCard.id);
-                 setRetainedIds(prev => [...prev, updatedCard]);
-            }
+    // Score against the latest saved word, without copying the question's old text or flags.
+    const updatedCard = updateWord(currentCard.id, word => {
+      const changes = { lastInteraction: Date.now() };
+      if (mode === 'hell') {
+        const progress = { ...word.hellProgress };
+        if (isCorrect) progress[activeTask]++;
+        const cleared = isCorrect && progress.spelling >= HELL_REQUIREMENTS.spelling
+          && progress.listening >= HELL_REQUIREMENTS.listening;
+        changes.hellProgress = cleared || !isCorrect ? { spelling: 0, listening: 0 } : progress;
+        if (cleared) {
+          changes.isNigate = false;
+          changes.cumulativeFailures = 0;
+          if (word.status > STATUS.LEARNING) changes.status = STATUS.REVIEW;
         }
+        return changes;
+      }
 
-        setActivePool(nextPool);
-        setFeedbackState(null);
-        setSelectedOption(null);
-        setIsProcessing(false);
-        pickNext(nextPool, updatedStats);
+      if (!isCorrect) {
+        changes.cumulativeFailures = word.cumulativeFailures + 1;
+        if (changes.cumulativeFailures >= 2 && !word.isNigate) {
+          changes.isNigate = true;
+          changes.successStreak = 0;
+        }
+        return changes;
+      }
+
+      const field = mode === 'learning' ? 'learningProgress' : 'reviewProgress';
+      changes[field] = { ...word[field], [activeTask]: (word[field][activeTask] || 0) + 1 };
+      if (word.status === STATUS.NEW) changes.status = STATUS.LEARNING;
+      if (checkPromotion({ ...word, ...changes })) {
+        changes.lastReviewed = changes.lastInteraction;
+        changes.successStreak = mode === 'review' ? word.successStreak + 1 : 0;
+        changes.status = changes.successStreak >= 3 ? STATUS.MASTERED : STATUS.REVIEW;
+      }
+      return changes;
+    });
+
+    const promoted = updatedCard && isCorrect && (
+      mode === 'hell' ? !updatedCard.isNigate : checkPromotion(updatedCard)
+    );
+    const failed = mode === 'hell' && !isCorrect;
+    const retained = mode !== 'hell' && appearances >= SESSION_APPEARANCE_LIMIT;
+    const nextPool = !updatedCard || promoted || failed || retained
+      ? activePool.filter(card => card.id !== currentCard.id)
+      : activePool.map(card => card.id === currentCard.id ? updatedCard : card);
+
+    const advance = () => {
+      setShowPromotion(false);
+      setFeedbackState(null);
+      setSelectedOption(null);
+      setIsProcessing(false);
+      setActivePool(nextPool);
+      pickNext(nextPool, updatedStats);
+    };
+
+    scheduleTransition(() => {
+      if (promoted) {
+        setPromotedIds(previous => [...previous, updatedCard]);
+        setCurrentCard(updatedCard);
+        setShowPromotion(true);
+        scheduleTransition(advance, 2000);
+        return;
+      }
+      if (updatedCard && failed) setFailedIds(previous => [...previous, updatedCard]);
+      if (updatedCard && retained) setRetainedIds(previous => [...previous, updatedCard]);
+      advance();
     }, transitionDelay);
   };
 
@@ -1014,7 +948,7 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
 };
 
 // 1. BLITZ (Standard German -> English)
-const FlashcardGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
+const FlashcardGame = ({ onBack, vocabList, onCorrect, langCode }) => {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [currentCard, setCurrentCard] = useState(null);
@@ -1026,6 +960,7 @@ const FlashcardGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
   const [feedback, setFeedback] = useState(null); 
   const [selectedOptionId, setSelectedOptionId] = useState(null);
   const [processing, setProcessing] = useState(false);
+  const scheduleTransition = useRoundTimer();
 
   const nextRound = useCallback(() => {
     if (vocabList.length === 0) return;
@@ -1064,14 +999,14 @@ const FlashcardGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
       if (processing) return; 
       setProcessing(true);
       const correct = option.id === currentCard.id;
+      if (correct) onCorrect(currentCard);
       setSelectedOptionId(option.id);
       setFeedback(correct ? 'correct' : 'wrong');
       speak(currentCard.german, langCode);
-      setTimeout(() => {
+      scheduleTransition(() => {
           setTestedWords(prev => [...prev, { ...currentCard, correct }]);
           if (correct) {
               setScore(s => s + 10);
-              onUpdateItem({ ...currentCard, familiarity: Math.min(5, (currentCard.familiarity || 0) + 1) });
               nextRound();
           } else {
               const newLives = lives - 1;
@@ -1131,7 +1066,7 @@ const FlashcardGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
 };
 
 // 1.5 REVERSE BLITZ (English -> German)
-const ReverseBlitzGame = ({ onBack, vocabList, onUpdateItem, langCode, targetLanguage }) => {
+const ReverseBlitzGame = ({ onBack, vocabList, onCorrect, langCode, targetLanguage }) => {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [currentCard, setCurrentCard] = useState(null);
@@ -1143,6 +1078,7 @@ const ReverseBlitzGame = ({ onBack, vocabList, onUpdateItem, langCode, targetLan
   const [feedback, setFeedback] = useState(null); 
   const [selectedOptionId, setSelectedOptionId] = useState(null);
   const [processing, setProcessing] = useState(false);
+  const scheduleTransition = useRoundTimer();
 
   const nextRound = useCallback(() => {
     if (vocabList.length === 0) return;
@@ -1181,17 +1117,17 @@ const ReverseBlitzGame = ({ onBack, vocabList, onUpdateItem, langCode, targetLan
       if (processing) return; 
       setProcessing(true);
       const correct = option.id === currentCard.id;
+      if (correct) onCorrect(currentCard);
       setSelectedOptionId(option.id);
       setFeedback(correct ? 'correct' : 'wrong');
       
       // Speak the correct German word immediately for reinforcement
       speak(currentCard.german, langCode);
 
-      setTimeout(() => {
+      scheduleTransition(() => {
           setTestedWords(prev => [...prev, { ...currentCard, correct }]);
           if (correct) {
               setScore(s => s + 10);
-              onUpdateItem({ ...currentCard, familiarity: Math.min(5, (currentCard.familiarity || 0) + 1) });
               nextRound();
           } else {
               const newLives = lives - 1;
@@ -1252,7 +1188,7 @@ const ReverseBlitzGame = ({ onBack, vocabList, onUpdateItem, langCode, targetLan
 };
 
 // 1.6 LISTENING GAME (ARCADE)
-const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
+const ArcadeListeningGame = ({ onBack, vocabList, onCorrect, langCode }) => {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [currentCard, setCurrentCard] = useState(null);
@@ -1263,10 +1199,10 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
   const [feedback, setFeedback] = useState(null); 
   const [selectedOptionId, setSelectedOptionId] = useState(null);
   const [processing, setProcessing] = useState(false);
+  const scheduleTransition = useRoundTimer();
   const [speechStatus, setSpeechStatus] = useState('loading');
   const playbackRef = useRef(null);
   const audioDelayRef = useRef(null);
-  const roundTransitionRef = useRef(null);
 
   const playCardAudio = useCallback((card, voiceWaitMs) => {
     if (!card) return;
@@ -1305,7 +1241,6 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
 
   useEffect(() => () => {
     window.clearTimeout(audioDelayRef.current);
-    window.clearTimeout(roundTransitionRef.current);
     playbackRef.current?.cancel?.();
   }, []);
 
@@ -1313,6 +1248,7 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
       if (processing) return; 
       setProcessing(true);
       const correct = option.id === currentCard.id;
+      if (correct) onCorrect(currentCard);
       setSelectedOptionId(option.id);
       setFeedback(correct ? 'correct' : 'wrong');
       
@@ -1320,11 +1256,10 @@ const ArcadeListeningGame = ({ onBack, vocabList, onUpdateItem, langCode }) => {
       playbackRef.current?.cancel?.();
       playbackRef.current = speak(currentCard.german, langCode);
 
-      roundTransitionRef.current = window.setTimeout(() => {
+      scheduleTransition(() => {
           setTestedWords(prev => [...prev, { ...currentCard, correct }]);
           if (correct) {
               setScore(s => s + 10);
-              onUpdateItem({ ...currentCard, familiarity: Math.min(5, (currentCard.familiarity || 0) + 1) });
               nextRound();
           } else {
               const newLives = lives - 1;
@@ -1650,11 +1585,7 @@ const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
       setIsCorrect(correct);
       setChecked(true);
       speak(card.german, langCode); 
-      setTimeout(() => {
-          onAnswer(correct);
-          setInput('');
-          setChecked(false);
-      }, 2000);
+      onAnswer(correct);
     };
   
     return (
@@ -1672,10 +1603,11 @@ const ArcadeSpellingInput = ({ card, onAnswer, langCode, targetLanguage }) => {
     );
   };
 
-const ArcadeSpellingBee = ({ onBack, vocabList, onUpdateItem, langCode, targetLanguage }) => {
+const ArcadeSpellingBee = ({ onBack, vocabList, onCorrect, langCode, targetLanguage }) => {
     const [score, setScore] = useState(0);
     const [card, setCard] = useState(null);
-    const [turnCount, setTurnCount] = useState(0); 
+    const [turnCount, setTurnCount] = useState(0);
+    const scheduleTransition = useRoundTimer();
 
     const next = useCallback(() => { 
         setCard(vocabList[Math.floor(Math.random() * vocabList.length)]);
@@ -1685,11 +1617,11 @@ const ArcadeSpellingBee = ({ onBack, vocabList, onUpdateItem, langCode, targetLa
     useEffect(() => { if(!card && vocabList.length > 0) next(); }, [card, next, vocabList]);
 
     const handleAnswer = (correct) => {
-        if(correct) {
-            setScore(s => s + 20);
-            onUpdateItem({ ...card, familiarity: Math.min(5, (card.familiarity || 0) + 1) });
-        }
-        next();
+        if (correct) onCorrect(card);
+        scheduleTransition(() => {
+            if (correct) setScore(s => s + 20);
+            next();
+        }, 2000);
     };
 
     if (vocabList.length === 0) return <div className="p-8 text-center">No words available.</div>;
@@ -1709,7 +1641,7 @@ const ArcadeSpellingBee = ({ onBack, vocabList, onUpdateItem, langCode, targetLa
     );
 }
 
-const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, targetLanguage }) => {
+const ArcadeContainer = ({ gameType, vocabList, onBack, onCorrect, langCode, targetLanguage }) => {
     const [config, setConfig] = useState(null);
     if (!config) {
         let title = "Arcade";
@@ -1739,13 +1671,13 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onUpdateItem, langCode, 
         );
     }
     switch(gameType) {
-        case 'blitz': return <FlashcardGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
-        case 'reverse-blitz': return <ReverseBlitzGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} targetLanguage={targetLanguage} />;
-        case 'listening': return <ArcadeListeningGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
-        case 'listening-cloze': return <ListeningClozeGame vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} />;
+        case 'blitz': return <FlashcardGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} />;
+        case 'reverse-blitz': return <ReverseBlitzGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} targetLanguage={targetLanguage} />;
+        case 'listening': return <ArcadeListeningGame vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} />;
+        case 'listening-cloze': return <ListeningClozeGame vocabList={playableList} onBack={onBack} onUpdateItem={onCorrect} langCode={langCode} />;
         case 'memory': return <MemoryMatchGame vocabList={playableList} onBack={onBack} />;
         case 'sentence': return <SentenceBuilder vocabList={playableList} onBack={onBack} />;
-        case 'spelling': return <ArcadeSpellingBee vocabList={playableList} onBack={onBack} onUpdateItem={onUpdateItem} langCode={langCode} targetLanguage={targetLanguage} />;
+        case 'spelling': return <ArcadeSpellingBee vocabList={playableList} onBack={onBack} onCorrect={onCorrect} langCode={langCode} targetLanguage={targetLanguage} />;
         default: return <div>Unknown Game</div>;
     }
 };
@@ -2406,19 +2338,28 @@ const withTimeout = (promise, timeoutMs, message) => new Promise((resolve, rejec
 
 
 
+// Apply a word edit to the latest version of its deck, including when a cloud
+// snapshot arrives while an earlier save is in flight.
+const patchDeckWord = (deck, id, getChanges) => {
+  if (!deck || id == null) return null;
+  const index = deck.words.findIndex(word => word.id === id);
+  const word = deck.words[index];
+  if (!word || word.isDeleted) return null;
+  const changes = getChanges(word);
+  const updated = normalizeVocabItem({ ...word, ...changes });
+  const words = [...deck.words];
+  words[index] = updated;
+  return { deck: { ...deck, words }, updated, changes };
+};
+
 // --- APP ROOT (COMPLETE REWRITE) ---
 // --- APP ROOT (COMPLETE REWRITE) ---
 // --- APP ROOT (COMPLETE REWRITE) ---
 const App = () => {
-  // Start in 'home' or 'decks' depending on preference. 'home' defaults to the last active deck.
-  const [view, setView] = useState('decks');
-  
-  // [Core State Change] 'decks' replaces the original 'vocabList'
+  const [{ view, currentDeckId }, setNavigation] = useState({ view: 'decks', currentDeckId: null });
+  const setView = nextView => setNavigation(previous => ({ ...previous, view: nextView }));
   const [decks, setDecks] = useState({});
-  const [currentDeckId, setCurrentDeckId] = useState(null);
-  
-  // [Derived State] Dynamically calculated so child components still see a single list
-  const currentDeck = decks[currentDeckId] || Object.values(decks)[0] || EMPTY_DECK;
+  const currentDeck = decks[currentDeckId] || EMPTY_DECK;
   const currentSpeechCode = SUPPORTED_LANGUAGES.find(l => l.code === currentDeck.language)?.speechCode || 'de-DE';
   const vocabList = currentDeck.words || [];
 
@@ -2490,10 +2431,20 @@ const App = () => {
     };
   }, [pendingAuthMerge]);
 
-  // 2. Core Data Sync & Migration Logic (Smart Auto-Restore)
-  // [Logic] Checks if v8 (new) data is empty. If so, forces a check for v7 (old) data to auto-migrate.
-  // 2. Core Data Sync & Migration Logic (Smart Auto-Restore)
-  
+  const applyCloudSnapshot = useCallback(snapshot => {
+    decksRef.current = snapshot.decks;
+    setDecks(snapshot.decks);
+    // Another tab can change the cloud default. Only this tab chooses its open deck.
+    setNavigation(previous => {
+      if (previous.view !== 'decks' && Object.hasOwn(snapshot.decks, previous.currentDeckId)) {
+        return previous;
+      }
+      return { view: 'decks', currentDeckId: snapshot.currentDeckId };
+    });
+    setCloudLoaded(true);
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
     if (!authReady || !user || authMergeRef.current) return undefined;
 
@@ -2523,23 +2474,16 @@ const App = () => {
           ? data.currentDeckId
           : firstDeckId;
 
+        const snapshot = { uid: expectedUid, decks: cloudDecks, currentDeckId: safeCurrentDeckId };
         if (pendingSaveCountRef.current > 0 || failedSaveRef.current) {
-          deferredSnapshotRef.current = {
-            uid: expectedUid,
-            decks: cloudDecks,
-            currentDeckId: safeCurrentDeckId
-          };
+          deferredSnapshotRef.current = snapshot;
           setCloudLoaded(true);
           setLoading(false);
           return;
         }
 
         deferredSnapshotRef.current = null;
-        decksRef.current = cloudDecks;
-        setDecks(cloudDecks);
-        setCurrentDeckId(safeCurrentDeckId);
-        setCloudLoaded(true);
-        setLoading(false);
+        applyCloudSnapshot(snapshot);
       },
       (error) => {
         if (auth.currentUser?.uid !== expectedUid) return;
@@ -2555,7 +2499,7 @@ const App = () => {
       window.clearTimeout(loadTimeout);
       unsubscribe();
     };
-  }, [authReady, syncEpoch, user]);
+  }, [applyCloudSnapshot, authReady, syncEpoch, user]);
 
   // --- 新增：遺忘曲線檢查 (Strict Time Decay) ---
 
@@ -2620,6 +2564,20 @@ const App = () => {
         if (auth.currentUser?.uid !== userId) {
           throw new Error('The signed-in account changed before this save could finish.');
         }
+        // A snapshot received before this queued write cannot include its changes.
+        // Keep updates to other decks, but never replay the earlier answer over a later edit.
+        const deferred = deferredSnapshotRef.current;
+        if (deferred?.uid === userId && payload.decks) {
+          if (options.wordChange) {
+            const { id, changes } = options.wordChange;
+            const result = patchDeckWord(deferred.decks[resolvedActiveId], id, () => changes);
+            if (!result) return; // The deck or word was deleted while this save waited.
+            payload.decks[resolvedActiveId] = result.deck;
+          }
+          const decks = options.replaceAll ? { ...safeDecks } : { ...deferred.decks, ...payload.decks };
+          for (const id of options.deletedDeckIds || []) delete decks[id];
+          deferredSnapshotRef.current = { ...deferred, decks, currentDeckId: resolvedActiveId };
+        }
         return setDoc(getUserDataRef(userId), payload, { mergeFields });
       });
     saveQueueRef.current = operation;
@@ -2644,15 +2602,11 @@ const App = () => {
         const deferredSnapshot = deferredSnapshotRef.current;
         if (!failedSaveRef.current && deferredSnapshot?.uid === auth.currentUser?.uid) {
           deferredSnapshotRef.current = null;
-          decksRef.current = deferredSnapshot.decks;
-          setDecks(deferredSnapshot.decks);
-          setCurrentDeckId(deferredSnapshot.currentDeckId);
-          setCloudLoaded(true);
-          setLoading(false);
+          applyCloudSnapshot(deferredSnapshot);
         }
       }
     }
-  }, [cloudLoaded, currentDeckId, user]);
+  }, [applyCloudSnapshot, cloudLoaded, currentDeckId, user]);
 
   const applyDecks = useCallback((nextDecks) => {
     const normalizedDecks = normalizeDecks(nextDecks);
@@ -2809,7 +2763,7 @@ const App = () => {
     deferredSnapshotRef.current = null;
     setIsSaving(false);
     applyDecks(result.decks);
-    setCurrentDeckId(result.currentDeckId);
+    setNavigation({ view: 'decks', currentDeckId: result.currentDeckId });
     setCloudLoaded(true);
     setLoading(false);
     return result;
@@ -2975,10 +2929,9 @@ const App = () => {
       setIsSaving(false);
       setSaveError('');
       applyDecks({});
-      setCurrentDeckId(null);
+      setNavigation({ view: 'decks', currentDeckId: null });
       setCloudLoaded(false);
       setLoading(!pendingAuthMerge);
-      setView('decks');
     } catch (error) {
       setAuthError(`Logout paused: ${error.message}`);
     } finally {
@@ -3003,30 +2956,26 @@ const App = () => {
     return true;
   };
 
-  const handleUpdateItem = (updatedItem) => {
-      if (!canMutateCloudData()) return;
-      const previousDecks = decksRef.current;
-      const targetDeck = previousDecks[currentDeckId];
-      if (!targetDeck) return;
-      const normalizedItem = normalizeVocabItem(updatedItem);
-      const newWords = targetDeck.words.map(item => item.id === normalizedItem.id ? normalizedItem : item);
-      applyDecksAndSave({
-        ...previousDecks,
-        [currentDeckId]: { ...targetDeck, words: newWords }
-      }, currentDeckId, { changedDeckIds: [currentDeckId] });
+  // The callback is bound to the open deck. Read the current record at commit time
+  // so an older question cannot restore a removed word or undo newer edits.
+  const updateWord = (id, getChanges) => {
+    if (!canMutateCloudData()) return null;
+    const previousDecks = decksRef.current;
+    const result = patchDeckWord(previousDecks[currentDeckId], id, getChanges);
+    if (!result) return null;
+    applyDecksAndSave({ ...previousDecks, [currentDeckId]: result.deck }, currentDeckId, {
+      changedDeckIds: [currentDeckId],
+      wordChange: { id, changes: result.changes }
+    });
+    return result.updated;
   };
 
-  const handleDeleteItem = (id) => {
-      if (!canMutateCloudData()) return;
-      const previousDecks = decksRef.current;
-      const targetDeck = previousDecks[currentDeckId];
-      if (!targetDeck) return;
-      const newWords = targetDeck.words.map(item => item.id === id ? { ...item, isDeleted: true } : item);
-      applyDecksAndSave({
-        ...previousDecks,
-        [currentDeckId]: { ...targetDeck, words: newWords }
-      }, currentDeckId, { changedDeckIds: [currentDeckId] });
-  };
+  const handleArcadeCorrect = card => updateWord(card.id, word => ({
+    familiarity: Math.min(5, word.familiarity + 1)
+  }));
+
+  const handleUpdateItem = item => updateWord(item.id, () => item);
+  const handleDeleteItem = id => updateWord(id, () => ({ isDeleted: true }));
 
   const handleAddItem = (newItem) => {
       if (!canMutateCloudData()) return;
@@ -3093,10 +3042,7 @@ const App = () => {
       newId,
       { changedDeckIds: [newId] }
     );
-    setCurrentDeckId(newId);
-    
-    // 如果有預設單字，直接回 Dashboard，不然去 Vocab 頁面加字
-    setView('home');
+    setNavigation({ view: 'home', currentDeckId: newId });
   };
 
   // --- 在 App 元件內 (handleAddDeck 下方) ---
@@ -3115,22 +3061,17 @@ const App = () => {
 
     if (deckId === currentDeckId) {
         nextActiveId = remainingKeys.length > 0 ? remainingKeys[0] : null;
-        setCurrentDeckId(nextActiveId);
+        setNavigation({ view: 'decks', currentDeckId: nextActiveId });
     }
 
     const newDecks = { ...previousDecks };
     delete newDecks[deckId];
     applyDecksAndSave(newDecks, nextActiveId, { allowEmpty: true, deletedDeckIds: [deckId] });
-
-    if (!nextActiveId || deckId === currentDeckId) {
-        setView('decks');
-    }
   };
 
   const handleSelectDeck = async (deckId) => {
     if (!canMutateCloudData()) return;
-    setCurrentDeckId(deckId);
-    setView('home');
+    setNavigation({ view: 'home', currentDeckId: deckId });
   
     if (!user || !cloudLoaded) return;
     await saveToCloud(decksRef.current, deckId, { changedDeckIds: [] });
@@ -3271,7 +3212,7 @@ const App = () => {
           <div role="alert" className="absolute top-16 left-4 right-4 z-50 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">{authError}</div>
         )}
 
-        <div className="flex-1 overflow-hidden relative flex flex-col">
+        <div key={view === 'decks' ? user?.uid : `${user?.uid}:${currentDeckId}`} className="flex-1 overflow-hidden relative flex flex-col">
           
           {view === 'decks' && (
              <DeckLibrary 
@@ -3306,7 +3247,7 @@ const App = () => {
                   langCode={currentSpeechCode}
                   targetLanguage={currentDeck.language}
                   onComplete={() => setView('home')}
-                  onUpdateItem={handleUpdateItem}
+                  updateWord={updateWord}
               />
           )}
 
@@ -3317,7 +3258,7 @@ const App = () => {
                   langCode={currentSpeechCode}
                   targetLanguage={currentDeck.language}
                   onBack={() => setView('home')} 
-                  onUpdateItem={handleUpdateItem}
+                  onCorrect={handleArcadeCorrect}
               />
           )}
 
