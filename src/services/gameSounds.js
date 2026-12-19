@@ -76,8 +76,32 @@ export const gameSoundDuration = (name, combo = 0) => Math.ceil(Math.max(
   0, ...notesFor(name, combo).map(([, offset, duration]) => offset + duration),
 ))
 
+const RESUME_BUDGET_MS = 90
 let context
+let resuming
 let activeCue
+let cueId = 0
+
+const releaseContext = () => {
+  stopGameSounds()
+  const previous = context
+  context = null
+  resuming = null
+  if (previous && previous.state !== 'closed') {
+    try {
+      Promise.resolve(previous.close?.()).catch(() => {})
+    } catch {
+      // A discarded context must not prevent starting a new game.
+    }
+  }
+}
+
+// A game owns its effects context. In particular, do not carry a silent iOS
+// audio session from a previous game into a new one. Speech has its own player.
+export const beginGameSounds = () => {
+  releaseContext()
+  primeGameSounds()
+}
 
 export const primeGameSounds = () => {
   if (!settings.enabled || !settings.volume) return
@@ -85,18 +109,45 @@ export const primeGameSounds = () => {
     if (!context || context.state === 'closed') {
       const AudioContext = window.AudioContext ?? window.webkitAudioContext
       if (!AudioContext) return
-      context = new AudioContext()
-      context.addEventListener?.('statechange', () => {
-        if (context.state !== 'running') stopGameSounds()
+      const audio = new AudioContext()
+      context = audio
+      resuming = null
+      audio.addEventListener?.('statechange', () => {
+        if (context === audio && audio.state !== 'running' && activeCue) stopGameSounds()
       })
     }
-    if (context.state !== 'running') Promise.resolve(context.resume()).catch(() => {})
+    if (context.state === 'running') return
+    if (resuming) return resuming
+
+    // resume() can resolve later than the tap, or never resolve at all.
+    // Share the in-flight attempt with the cue, but never block pronunciation.
+    const audio = context
+    const attempt = audio.resume()
+    if (audio.state === 'running') {
+      Promise.resolve(attempt).catch(() => {})
+      return
+    }
+    resuming = new Promise(resolve => {
+      const timer = setTimeout(resolve, RESUME_BUDGET_MS)
+      const done = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      Promise.resolve(attempt).then(done, done)
+    }).then(() => {
+      if (context !== audio) return
+      resuming = null
+      if (audio.state !== 'running') releaseContext()
+    })
+    return resuming
   } catch {
     // Web Audio is optional. A later user gesture can retry.
+    releaseContext()
   }
 }
 
 export const stopGameSounds = () => {
+  cueId += 1
   if (!activeCue) return
   const { output, voices } = activeCue
   activeCue = null
@@ -113,15 +164,25 @@ export const stopGameSounds = () => {
   }
 }
 
-// Only report audio that actually started scheduling. Never queue a delayed
-// answer tone behind an autoplay prompt or hold up speech on a muted device.
+// The common case is synchronous. Only a paused device needs a short wait.
+// Never start an old cue after another answer, a mute or a change of mode.
 export const playGameSound = (name, combo = 0) => {
   if (!settings.enabled || !settings.volume) return false
   const notes = notesFor(name, combo)
   if (!notes.length) return false
-  primeGameSounds()
-  if (context?.state !== 'running') return false
   stopGameSounds()
+  const resume = primeGameSounds()
+  if (context?.state === 'running') return scheduleSound(name, notes)
+  if (!resume) return false
+  const id = cueId
+  const deadline = Date.now() + RESUME_BUDGET_MS
+  return resume.then(() => {
+    if (id !== cueId || context?.state !== 'running' || Date.now() > deadline) return false
+    return scheduleSound(name, notes)
+  })
+}
+
+const scheduleSound = (name, notes) => {
   try {
     const output = context.createGain()
     const voices = new Set()

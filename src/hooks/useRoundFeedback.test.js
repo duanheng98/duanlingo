@@ -87,6 +87,37 @@ describe('round feedback', () => {
     expect(advance).not.toHaveBeenCalled()
   })
 
+  it('lets a recovering sound finish before speech without adding time to the turn', async () => {
+    const { promise, resolve } = Promise.withResolvers()
+    playGameSound.mockReturnValueOnce(promise)
+    const { result } = renderHook(useRoundFeedback)
+    const advance = vi.fn()
+    const speakFn = vi.fn()
+    act(() => { result.current.answer({ ...turn, speakFn }, advance) })
+    await tick(40)
+    resolve(true)
+    await tick(119)
+    expect(speakFn).not.toHaveBeenCalled()
+    await tick(1)
+    expect(speakFn).toHaveBeenCalledOnce()
+    await tick(440)
+    expect(advance).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a pending audio recovery after navigating away', async () => {
+    const { promise, resolve } = Promise.withResolvers()
+    playGameSound.mockReturnValueOnce(promise)
+    const { result, unmount } = renderHook(useRoundFeedback)
+    const advance = vi.fn()
+    const speakFn = vi.fn()
+    act(() => { result.current.answer({ ...turn, speakFn }, advance) })
+    unmount()
+    resolve(false)
+    await tick(1000)
+    expect(speakFn).not.toHaveBeenCalled()
+    expect(advance).not.toHaveBeenCalled()
+  })
+
   it('keeps combo local to the round and plays a single distinct finish cue', async () => {
     const { result } = renderHook(useRoundFeedback)
     const advance = vi.fn()

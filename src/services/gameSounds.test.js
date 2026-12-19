@@ -12,6 +12,8 @@ const fakeAudio = (state = 'running') => {
     state,
     currentTime: 1,
     destination: {},
+    addEventListener: vi.fn(),
+    close: vi.fn(() => { context.state = 'closed' }),
     resume: vi.fn(),
     createGain: vi.fn(() => ({ ...node(), gain: parameter() })),
     createOscillator: vi.fn(() => ({ ...node(), frequency: parameter(), start: vi.fn(), stop: vi.fn() })),
@@ -23,6 +25,7 @@ const fakeAudio = (state = 'running') => {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.resetModules()
   window.localStorage.clear()
@@ -71,16 +74,89 @@ describe('game sounds', () => {
   })
 
   it('drops blocked audio instead of replaying it when the browser resumes', async () => {
-    const { AudioContext, context, voices } = fakeAudio('suspended')
+    const { context, voices } = fakeAudio('suspended')
     context.resume.mockRejectedValueOnce(new Error('Autoplay blocked'))
     const sounds = await import('./gameSounds.js')
-    expect(sounds.playGameSound('perfect')).toBe(false)
+    await expect(sounds.playGameSound('perfect')).resolves.toBe(false)
     expect(context.resume).toHaveBeenCalledOnce()
-    context.state = 'running'
-    await Promise.resolve()
+    expect(context.close).toHaveBeenCalledOnce()
     expect(voices()).toHaveLength(0)
+    const next = fakeAudio()
     expect(sounds.playGameSound('wrong')).toBe(true)
+    expect(next.voices()).toHaveLength(1)
+  })
+
+  it('uses a fresh context per game and isolates late state changes from the previous game', async () => {
+    const sounds = await import('./gameSounds.js')
+    const learning = fakeAudio()
+    sounds.beginGameSounds()
+    expect(sounds.playGameSound('correct')).toBe(true)
+    const hell = fakeAudio()
+    sounds.beginGameSounds()
+    expect(learning.context.close).toHaveBeenCalledOnce()
+    expect(sounds.playGameSound('cleared')).toBe(true)
+    const [, oldStateChange] = hell.context.addEventListener.mock.calls[0]
+    const next = fakeAudio()
+    sounds.beginGameSounds()
+    expect(hell.context.close).toHaveBeenCalledOnce()
+    expect(sounds.playGameSound('correct')).toBe(true)
+    oldStateChange()
+    expect(next.voices()[0].stop).toHaveBeenCalledOnce()
+    expect(sounds.playGameSound('wrong')).toBe(true)
+    expect(next.voices()).toHaveLength(2)
+    expect(next.AudioContext).toHaveBeenCalledOnce()
+  })
+
+  it.each(['interrupted', 'suspended'])('replays only the current answer when an %s context resumes promptly', async state => {
+    const { context, voices } = fakeAudio(state)
+    const { promise, resolve } = Promise.withResolvers()
+    context.resume.mockReturnValue(promise)
+    const sounds = await import('./gameSounds.js')
+    sounds.primeGameSounds()
+    const previous = sounds.playGameSound('correct')
+    const current = sounds.playGameSound('wrong')
+    expect(context.resume).toHaveBeenCalledOnce()
+    expect(voices()).toHaveLength(0)
+    context.state = 'running'
+    resolve()
+    await expect(previous).resolves.toBe(false)
+    await expect(current).resolves.toBe(true)
     expect(voices()).toHaveLength(1)
+    expect(voices()[0].start).toHaveBeenCalledOnce()
+  })
+
+  it('does not wait indefinitely or play late audio from a stalled context', async () => {
+    vi.useFakeTimers()
+    const { context, voices } = fakeAudio('interrupted')
+    const { promise, resolve } = Promise.withResolvers()
+    context.resume.mockReturnValue(promise)
+    const sounds = await import('./gameSounds.js')
+    const pending = sounds.playGameSound('correct')
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(pending).resolves.toBe(false)
+    expect(context.close).toHaveBeenCalledOnce()
+    const next = fakeAudio()
+    expect(sounds.playGameSound('wrong')).toBe(true)
+    resolve()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(voices()).toHaveLength(0)
+    expect(next.voices()).toHaveLength(1)
+    expect(next.context.close).not.toHaveBeenCalled()
+  })
+
+  it('keeps a muted game silent even after an outstanding resume finishes', async () => {
+    const { context, voices, AudioContext } = fakeAudio('suspended')
+    const { promise, resolve } = Promise.withResolvers()
+    context.resume.mockReturnValue(promise)
+    const sounds = await import('./gameSounds.js')
+    const pending = sounds.playGameSound('correct')
+    sounds.updateSoundSettings({ enabled: false })
+    context.state = 'running'
+    resolve()
+    await expect(pending).resolves.toBe(false)
+    sounds.beginGameSounds()
+    expect(sounds.playGameSound('correct')).toBe(false)
+    expect(voices()).toHaveLength(0)
     expect(AudioContext).toHaveBeenCalledOnce()
   })
 

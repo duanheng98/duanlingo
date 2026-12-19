@@ -61,6 +61,18 @@ afterEach(() => {
 })
 
 describe('ListeningClozeGame', () => {
+  it('does not interrupt a tap on the speaker with the scheduled first prompt', () => {
+    vi.useFakeTimers()
+    const { promptPlayer, requests } = createPromptPlayer()
+    render(<ListeningClozeGame vocabList={cards} onBack={vi.fn()} langCode="de-DE"
+      primeAudio={vi.fn()} promptPlayer={promptPlayer} random={() => 0} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Replay sentence with missing word' }))
+    expect(promptPlayer.mock.lastCall[3]).toEqual({ voiceWaitMs: 0 })
+    act(() => vi.advanceTimersByTime(500))
+    expect(promptPlayer).toHaveBeenCalledOnce()
+    expect(requests[0].cancel).not.toHaveBeenCalled()
+  })
+
   it('plays a tone-based prompt without exposing the sentence or answer', () => {
     vi.useFakeTimers()
     const { audioPlayer, requests: audioRequests } = createAudioPlayer()
@@ -199,7 +211,7 @@ describe('ListeningClozeGame', () => {
     expect(primeAudio).toHaveBeenCalledOnce()
     expect(promptRequests[0].cancel).toHaveBeenCalledOnce()
     act(() => promptRequests[0].callbacks.onError({ error: 'interrupted' }))
-    expect(screen.getByText('Loading sentence…')).toHaveAttribute('role', 'status')
+    expect(screen.getByText('Loading sentence… Tap the speaker to retry.')).toHaveAttribute('role', 'status')
 
     act(() => promptRequests[1].callbacks.onStart())
     expect(screen.getByRole('button', { name: 'Hund' })).toBeEnabled()

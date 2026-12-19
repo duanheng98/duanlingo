@@ -97,6 +97,8 @@ export const ListeningClozeGame = ({
   }, [])
 
   const playPrompt = useCallback((entry, voiceWaitMs) => {
+    // A user tap can arrive before the first scheduled prompt.
+    window.clearTimeout(audioDelayRef.current)
     const requestId = audioRequestRef.current + 1
     audioRequestRef.current = requestId
     playbackRef.current?.cancel?.()
@@ -281,15 +283,13 @@ export const ListeningClozeGame = ({
           type="button"
           aria-label="Replay sentence with missing word"
           onClick={() => { primeAudio(); playPrompt(currentEntry, 0); }}
-          disabled={speechStatus === 'loading' || !!feedback}
+          disabled={!!feedback}
           className="mb-3 flex h-28 w-28 shrink-0 items-center justify-center rounded-full border-4 border-violet-200 bg-violet-100 text-violet-600 shadow-lg transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
         >
-          {speechStatus === 'loading'
-            ? <Loader2 aria-hidden="true" className="h-11 w-11 animate-spin" />
-            : <Volume2 aria-hidden="true" className="h-11 w-11" />}
+          <Volume2 aria-hidden="true" className="h-11 w-11" />
         </button>
 
-        {speechStatus === 'loading' && <p role="status" className="mb-3 text-sm font-bold text-violet-700">Loading sentence…</p>}
+        {speechStatus === 'loading' && <p role="status" className="mb-3 text-center text-sm font-bold text-violet-700">Loading sentence… Tap the speaker to retry.</p>}
         {speechStatus === 'error' && (
           <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
             <p className="font-bold">Audio didn’t play.</p>

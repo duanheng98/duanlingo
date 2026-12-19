@@ -95,6 +95,67 @@ describe('waitForVoices', () => {
 })
 
 describe('createSpeechPlayer', () => {
+  it('starts the speech session during the tap even if iOS ignores later speech without it', async () => {
+    vi.useFakeTimers()
+    const synthesis = createSynthesis([])
+    let tapping = true
+    let unlocked = false
+    const speak = synthesis.speak.getMockImplementation()
+    synthesis.speak.mockImplementation(utterance => {
+      if (tapping) unlocked = true
+      if (unlocked) speak(utterance)
+    })
+    const player = createSpeechPlayer(createHostWindow(synthesis))
+    expect(synthesis.getVoices).toHaveBeenCalled()
+    expect(synthesis.speak).not.toHaveBeenCalled()
+    player.prime('de-DE')
+    tapping = false
+    expect(synthesis.spoken[0]).toMatchObject({ text: '', volume: 0, lang: 'de-DE' })
+    expect(synthesis.current).toBeNull()
+    const onStart = vi.fn()
+    const playback = player.play('Brot', 'de-DE', { onStart })
+    synthesis.voices = [{ lang: 'de-DE', name: 'Anna' }]
+    synthesis.dispatchVoicesChanged()
+    await flushPromises()
+    expect(synthesis.current).toMatchObject({ text: 'Brot', voice: synthesis.voices[0] })
+    expect(onStart).not.toHaveBeenCalled()
+    player.prime('de-DE')
+    expect(synthesis.cancel).toHaveBeenCalledOnce()
+    synthesis.current.onstart()
+    synthesis.current.onend({})
+    await expect(playback.finished).resolves.toEqual({ status: 'completed' })
+    expect(onStart).toHaveBeenCalledOnce()
+    synthesis.current = null
+    player.prime('de-DE')
+    expect(synthesis.speak).toHaveBeenCalledTimes(2)
+  })
+
+  it('replays synchronously on a manual tap even when the voice list is empty', async () => {
+    const synthesis = createSynthesis()
+    const player = createSpeechPlayer(createHostWindow(synthesis))
+    const playback = player.play('Brot', 'de-DE', {}, { voiceWaitMs: 0 })
+    expect(synthesis.current).toMatchObject({ text: 'Brot', lang: 'de-DE' })
+    synthesis.current.onstart()
+    synthesis.current.onend({})
+    await expect(playback.finished).resolves.toEqual({ status: 'completed' })
+  })
+
+  it('retries an end without a start and reports an error if no voice actually starts', async () => {
+    vi.useFakeTimers()
+    const synthesis = createSynthesis([{ lang: 'de-DE', name: 'Anna' }])
+    const player = createSpeechPlayer(createHostWindow(synthesis))
+    const callbacks = { onStart: vi.fn(), onEnd: vi.fn(), onError: vi.fn() }
+    const playback = player.play('Brot', 'de-DE', callbacks, { maxAttempts: 2 })
+    synthesis.current.onend({})
+    await vi.advanceTimersByTimeAsync(150)
+    expect(synthesis.spoken).toHaveLength(2)
+    synthesis.current.onend({})
+    await expect(playback.finished).resolves.toMatchObject({ status: 'failed', error: { error: 'missing-start' } })
+    expect(callbacks.onStart).not.toHaveBeenCalled()
+    expect(callbacks.onEnd).not.toHaveBeenCalled()
+    expect(callbacks.onError).toHaveBeenCalledOnce()
+  })
+
   it('still tries the browser default voice after the voice-list timeout', async () => {
     vi.useFakeTimers()
     const synthesis = createSynthesis([])

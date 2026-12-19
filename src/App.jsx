@@ -47,8 +47,8 @@ import { ListeningGame } from './components/ListeningGame.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
-import { speak } from './services/speech.js';
-import { playGameSound, primeGameSounds } from './services/gameSounds.js';
+import { primeSpeech, speak } from './services/speech.js';
+import { beginGameSounds, playGameSound } from './services/gameSounds.js';
 import { useRoundFeedback } from './hooks/useRoundFeedback.js';
 import { ComboBadge } from './components/ComboBadge.jsx';
 import { SoundSettings } from './components/SoundSettings.jsx';
@@ -984,14 +984,12 @@ const ArcadeChoiceRound = ({ gameType, vocabList, langCode, targetLanguage, onSu
                 type="button"
                 aria-label="Replay pronunciation"
                 onClick={() => playCardAudio(0)}
-                disabled={speechStatus === 'loading' || !!feedback}
+                disabled={!!feedback}
                 className="mb-3 flex h-28 w-28 items-center justify-center rounded-full border-4 border-pink-200 bg-pink-100 text-pink-600 shadow-lg transition-transform hover:scale-105 disabled:opacity-70"
               >
-                {speechStatus === 'loading'
-                  ? <Loader2 aria-hidden="true" className="h-12 w-12 animate-spin" />
-                  : <Volume2 aria-hidden="true" className="h-12 w-12" />}
+                <Volume2 aria-hidden="true" className="h-12 w-12" />
               </button>
-              {speechStatus === 'loading' && !feedback && <p role="status" className="mb-5 text-sm font-bold text-pink-700">Loading pronunciation…</p>}
+              {speechStatus === 'loading' && !feedback && <p role="status" className="mb-5 text-center text-sm font-bold text-pink-700">Loading pronunciation… Tap the speaker to retry.</p>}
               {speechStatus === 'error' && !feedback && (
                 <div role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">
                   <p className="font-bold">Audio didn’t play.</p>
@@ -1395,7 +1393,14 @@ const ArcadeContainer = ({ gameType, vocabList, onBack, onCorrect, langCode, tar
         if (gameType === 'memory') title = "Memory";
         if (gameType === 'sentence') title = "Sentence Builder";
         if (gameType === 'spelling') title = "Spelling Bee";
-        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList} minimumWords={gameType === 'listening-cloze' ? 4 : 1} countPlayableWords={gameType === 'listening-cloze' ? getListeningClozeOptionCount : undefined} onBeforeStart={gameType === 'listening-cloze' ? primeSoftTone : undefined} />;
+        return <ArcadeConfig title={title} onStart={setConfig} onBack={onBack} vocabList={vocabList}
+          minimumWords={gameType === 'listening-cloze' ? 4 : 1}
+          countPlayableWords={gameType === 'listening-cloze' ? getListeningClozeOptionCount : undefined}
+          onBeforeStart={() => {
+            if (gameType !== 'memory') primeSpeech(langCode);
+            if (gameType === 'listening-cloze') primeSoftTone();
+          }}
+        />;
     }
     
     let playableList = vocabList.filter(i => !i.isDeleted);
@@ -2935,7 +2940,8 @@ const App = () => {
               <Dashboard 
                   vocabList={vocabList} 
                   onStartMode={mode => {
-                    if (mode !== 'vocab') primeGameSounds();
+                    if (['learning', 'review', 'hell'].includes(mode)) primeSpeech(currentSpeechCode);
+                    if (mode !== 'vocab') beginGameSounds();
                     setView(mode);
                   }}
                   onOpenVocab={handleOpenVocab}

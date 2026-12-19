@@ -23,6 +23,23 @@ afterEach(() => {
 })
 
 describe('ListeningGame', () => {
+  it('lets a tap replace a stalled first prompt without starting the timer on a stale callback', () => {
+    vi.useFakeTimers()
+    const { audioPlayer, requests } = createAudioPlayer()
+    const onAnswer = vi.fn()
+    render(<ListeningGame card={card} options={options} onAnswer={onAnswer} audioPlayer={audioPlayer} langCode="de-DE" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Replay pronunciation' }))
+    expect(requests[0].cancel).toHaveBeenCalledOnce()
+    expect(audioPlayer.mock.lastCall[3]).toMatchObject({ voiceWaitMs: 0 })
+    act(() => requests[0].callbacks.onStart())
+    act(() => vi.advanceTimersByTime(5000))
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Dog' })).toBeDisabled()
+    act(() => requests[1].callbacks.onStart())
+    expect(screen.getByRole('button', { name: 'Dog' })).toBeEnabled()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '4')
+  })
+
   it('starts a four-second timer only after pronunciation starts', () => {
     vi.useFakeTimers()
     const { audioPlayer, requests } = createAudioPlayer()

@@ -1,4 +1,4 @@
-const DEFAULT_VOICE_WAIT_MS = 2500
+const DEFAULT_VOICE_WAIT_MS = 350
 const DEFAULT_START_TIMEOUT_MS = 3000
 const DEFAULT_MAX_ATTEMPTS = 3
 const RETRY_DELAYS_MS = [150, 400]
@@ -180,12 +180,34 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
   const setTimeoutFn = hostWindow?.setTimeout?.bind(hostWindow) ?? globalThis.setTimeout
   const clearTimeoutFn = hostWindow?.clearTimeout?.bind(hostWindow) ?? globalThis.clearTimeout
   let activeJob = null
+  let hasSpoken = false
+
+  // Ask the browser to discover voices while the library loads. Do not speak
+  // a dummy word or cache the initial (often empty) list.
+  readVoices(synthesis)
 
   const cancelSynthesis = () => {
     try {
       synthesis?.cancel?.()
     } catch {
       // A failed browser-level cancellation must not revive an obsolete job.
+    }
+  }
+
+  // On iOS the first speak() can require a direct tap. Starting the Web Audio
+  // effects does not start speech. This is called synchronously from Start,
+  // before React mounts a question, and never touches an existing utterance.
+  const prime = (language = 'de-DE') => {
+    if (hasSpoken || activeJob || !synthesis?.speak || !synthesis.cancel || !Utterance) return
+    try {
+      if (synthesis.speaking || synthesis.pending) return
+      const silent = new Utterance('')
+      silent.lang = language
+      silent.volume = 0
+      synthesis.speak(silent)
+      cancelSynthesis()
+    } catch {
+      // The real prompt and its manual replay still work without priming.
     }
   }
 
@@ -234,8 +256,9 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
     if (voice) utterance.voice = voice
 
     utterance.onstart = () => {
-      if (settled || job.cancelled || activeJob !== job) return
+      if (started || settled || job.cancelled || activeJob !== job) return
       started = true
+      hasSpoken = true
       clearTimeoutFn(startTimeoutId)
       safelyCall(job.callbacks.onStart, { attempt: attemptNumber, voice })
     }
@@ -243,6 +266,12 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
       if (settled) return
       if (job.cancelled || activeJob !== job) {
         finish({ status: 'cancelled' })
+        return
+      }
+      // An end event alone never enabled the listening controls. Treat it as
+      // a missed start so the next voice can try, or the UI can offer Retry.
+      if (!started) {
+        finish({ status: 'error', error: { error: 'missing-start' } })
         return
       }
       finish({ status: 'completed' })
@@ -272,15 +301,20 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
   })
 
   const runJob = async (job) => {
-    const voices = await waitForVoices(synthesis, job.language, {
-      timeoutMs: job.voiceWaitMs,
-      signal: job.abortController.signal,
-      setTimeoutFn,
-      clearTimeoutFn,
-    })
+    // Keep a manual replay in the original click handler, even when the
+    // browser hasn't published its list yet. The default voice can still speak.
+    let rankedVoices = rankVoices(readVoices(synthesis), job.language)
+    if (rankedVoices.length === 0 && job.voiceWaitMs > 0) {
+      const voices = await waitForVoices(synthesis, job.language, {
+        timeoutMs: job.voiceWaitMs,
+        signal: job.abortController.signal,
+        setTimeoutFn,
+        clearTimeoutFn,
+      })
+      rankedVoices = rankVoices(voices, job.language)
+    }
     if (job.cancelled || activeJob !== job) return { status: 'cancelled' }
 
-    const rankedVoices = rankVoices(voices, job.language)
     const candidates = job.maxAttempts === 1
       ? [rankedVoices[0] ?? null]
       : [...rankedVoices.slice(0, job.maxAttempts - 1)]
@@ -369,6 +403,7 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
 
   return {
     isSupported: Boolean(synthesis && typeof Utterance === 'function' && typeof synthesis?.speak === 'function'),
+    prime,
     play,
     stop: () => cancelJob(activeJob),
   }
@@ -377,4 +412,5 @@ export const createSpeechPlayer = (hostWindow, defaults = {}) => {
 const defaultSpeechPlayer = createSpeechPlayer(typeof window === 'undefined' ? null : window)
 
 export const speak = (...args) => defaultSpeechPlayer.play(...args)
+export const primeSpeech = defaultSpeechPlayer.prime
 export const stopSpeech = () => defaultSpeechPlayer.stop()

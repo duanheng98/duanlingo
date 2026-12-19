@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.jsx'
-import { speak } from './services/speech.js'
+import { primeSpeech, speak } from './services/speech.js'
+import * as gameSounds from './services/gameSounds.js'
 
 const cloud = vi.hoisted(() => ({
   user: { uid: 'player', isAnonymous: true },
@@ -29,6 +30,7 @@ vi.mock('firebase/firestore', () => ({
   },
 }))
 vi.mock('./services/speech.js', () => ({
+  primeSpeech: vi.fn(),
   speak: vi.fn((_word, _language, callbacks) => {
     callbacks?.onStart?.()
     callbacks?.onEnd?.()
@@ -103,6 +105,7 @@ describe('game progress', () => {
     await advance(0)
     cloud.setDoc.mockClear()
     speak.mockReset()
+    primeSpeech.mockClear()
   })
 
   afterEach(() => {
@@ -145,6 +148,8 @@ describe('game progress', () => {
     snapshot('a', { a: { ...german, words: [word] } })
     const prompt = holdNextPronunciation()
     click(/Learning Mode/)
+    expect(primeSpeech).toHaveBeenCalledExactlyOnceWith('de-DE')
+    expect(primeSpeech).toHaveBeenCalledBefore(speak)
     click(bread.english)
     await advance(900)
     expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
@@ -152,6 +157,23 @@ describe('game progress', () => {
     await prompt.end()
     expect(screen.getByText('Session Complete!')).toBeInTheDocument()
     expect(speak).toHaveBeenCalledOnce()
+  })
+
+  it('initializes speech at Arcade start and accepts a tap while the first voice is loading', () => {
+    click('Listening')
+    expect(primeSpeech).not.toHaveBeenCalled()
+    const cancel = vi.fn()
+    speak.mockReturnValueOnce({ cancel })
+    click('Start Game')
+    expect(primeSpeech).toHaveBeenCalledExactlyOnceWith('de-DE')
+    expect(primeSpeech).toHaveBeenCalledBefore(speak)
+    const option = screen.getByRole('button', { name: bread.english })
+    expect(option).toBeDisabled()
+    click('Replay pronunciation')
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(speak.mock.lastCall[3]).toMatchObject({ voiceWaitMs: 0 })
+    expect(option).toBeEnabled()
+    expect(cloud.setDoc).not.toHaveBeenCalled()
   })
 
   it('stops pronunciation on exit and ignores a late completion without losing the answer', async () => {
@@ -214,6 +236,39 @@ describe('game progress', () => {
     expect(screen.queryByText(/Retained/)).not.toBeInTheDocument()
     expect(cloud.setDoc).toHaveBeenCalledTimes(3)
     expect(lastSavedWord()).toMatchObject({ status: 2, successStreak: 1 })
+  })
+
+  it('keeps answer sounds enabled when returning to Learning after a Hell Training clear', async ({ onTestFinished }) => {
+    const play = vi.spyOn(gameSounds, 'playGameSound').mockReturnValue(true)
+    const stop = vi.spyOn(gameSounds, 'stopGameSounds')
+    onTestFinished(() => {
+      play.mockRestore()
+      stop.mockRestore()
+    })
+    const word = { ...bread, learningProgress: {}, isNigate: true, hellProgress: { spelling: 2, listening: 2 } }
+    snapshot('a', { a: { ...german, words: [word] } })
+
+    click(/Learning Mode/)
+    for (let turn = 0; turn < 3; turn++) await answerTask()
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual(['correct', 'correct', 'correct', 'perfect'])
+    click('Back to Dashboard')
+
+    play.mockClear()
+    click(/Hell Training/)
+    answerSpelling()
+    await advance(1800)
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual(['correct', 'cleared', 'perfect'])
+    // Leave while the finish cue is still playing. Its cleanup must not mute the next round.
+    click('Back to Dashboard')
+    play.mockClear()
+    stop.mockClear()
+
+    click(/Learning Mode/)
+    await answerTask()
+    await answerTask()
+    expect(gameSounds.getSoundSettings()).toMatchObject({ enabled: true, volume: 40 })
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual(['correct', 'promoted', 'perfect'])
+    expect(stop).not.toHaveBeenCalled()
   })
 
   it('celebrates a NIGATE clear for 1.2 seconds without dropping a pending review', async () => {

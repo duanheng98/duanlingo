@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Loader2, Volume2 } from 'lucide-react'
+import { Volume2 } from 'lucide-react'
 import { speak } from '../services/speech.js'
 
 export const LISTENING_TIME_LIMIT_SECONDS = 4
@@ -125,16 +125,14 @@ export const ListeningGame = ({
         type="button"
         aria-label="Replay pronunciation"
         onClick={() => startAudio(0)}
-        disabled={speechStatus === 'loading' || Boolean(feedbackState)}
+        disabled={Boolean(feedbackState)}
         className="w-24 h-24 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 mb-3 hover:scale-105 transition-transform shadow-lg border-4 border-pink-200 disabled:cursor-wait disabled:opacity-70"
       >
-        {speechStatus === 'loading'
-          ? <Loader2 aria-hidden="true" className="w-10 h-10 animate-spin" />
-          : <Volume2 aria-hidden="true" className="w-10 h-10" />}
+        <Volume2 aria-hidden="true" className="w-10 h-10" />
       </button>
 
       {!feedbackState && speechStatus === 'loading' && (
-        <p role="status" className="mb-3 text-sm font-bold text-pink-700">Loading pronunciation…</p>
+        <p role="status" className="mb-3 text-center text-sm font-bold text-pink-700">Loading pronunciation… Tap the speaker to retry.</p>
       )}
       {!feedbackState && speechStatus === 'error' && (
         <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900">

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { gameSoundDuration, playGameSound, stopGameSounds } from '../services/gameSounds.js'
+import { gameSoundDuration, playGameSound, primeGameSounds, stopGameSounds } from '../services/gameSounds.js'
 import { speak } from '../services/speech.js'
 
 const emptyStats = { combo: 0, bestCombo: 0, correctCount: 0, total: 0 }
@@ -53,8 +53,10 @@ const playFeedback = (options, advance) => {
     afterAudio(audio, waitRemaining)
   }
 
-  const cue = () => {
-    const played = playGameSound(sound, combo)
+  const cue = async () => {
+    const result = playGameSound(sound, combo)
+    const played = typeof result === 'boolean' ? result : await result
+    if (cancelled) return
     const duration = played ? Math.ceil(gameSoundDuration(sound, combo) / 10) * 10 : 0
     if (!text) waitRemaining(duration)
     else if (duration) timer = window.setTimeout(pronounce, duration)
@@ -62,6 +64,8 @@ const playFeedback = (options, advance) => {
   }
 
   // An early tap or a replay may leave the listening prompt in progress.
+  // Request any needed resume within the tap, before awaiting the prompt.
+  if (playback?.finished) primeGameSounds()
   afterAudio(playback, cue)
   return () => {
     cancelled = true
