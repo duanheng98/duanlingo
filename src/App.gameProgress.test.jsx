@@ -31,10 +31,11 @@ vi.mock('./services/speech.js', () => ({
   speak: (_word, _language, callbacks) => callbacks?.onStart?.(),
 }))
 
-// Both decks use the same local word ID. Completing select first forces a sentence task.
+const DAY = 24 * 60 * 60 * 1000
+// Both decks use the same local word ID. Only German-to-English remains in Learning.
 const bread = {
   id: 1, german: 'das Brot', english: 'bread', example: 'Das Brot ist frisch.',
-  partOfSpeech: 'noun', status: 1, isStarred: true, learningProgress: { select: 2 },
+  partOfSpeech: 'noun', status: 1, isStarred: true, learningProgress: { select: 2, listening: 2 },
 }
 const german = { title: 'Deck A', language: 'German', words: [bread] }
 const spanish = {
@@ -48,15 +49,33 @@ const click = name => fireEvent.click(screen.getByRole('button', { name }))
 const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const lastSavedWord = () => cloud.setDoc.mock.lastCall[1].decks.a.words[0]
 
-const answerSentence = () => {
-  for (const word of bread.example.split(' ')) click(word)
-  click('Check Answer')
+const answerReverse = () => click(bread.english)
+
+const answerSpelling = (value = bread.german) => {
+  const input = screen.getByRole('textbox', { name: /German/ })
+  fireEvent.change(input, { target: { value } })
+  click('Check')
 }
 
-const answerSpelling = () => {
-  const input = screen.getByRole('textbox', { name: /German/ })
-  fireEvent.change(input, { target: { value: bread.german } })
-  click('Check')
+// Answer the actual prompt so tests exercise the normal task picker and speech timer.
+const answerTask = async () => {
+  let task
+  if (screen.queryByRole('textbox')) {
+    task = 'spelling'
+    answerSpelling()
+  } else if (screen.queryByText('Build the Sentence')) {
+    task = 'sentence'
+    for (const word of bread.example.split(' ')) click(word)
+    click('Check Answer')
+  } else if (screen.queryByText('Select Translation')) {
+    task = 'select'
+    click(bread.german)
+  } else {
+    task = screen.queryByText('Listening Challenge') ? 'listening' : 'reverseSelect'
+    click(bread.english)
+  }
+  await advance(task === 'sentence' ? 4000 : 1500)
+  return task
 }
 
 describe('game progress', () => {
@@ -75,8 +94,91 @@ describe('game progress', () => {
     vi.useRealTimers()
   })
 
+  it('previews a new word once and spreads its five learning tasks over two sessions', async () => {
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 0, learningProgress: {} }] } })
+    click(/Learning Mode/)
+    click(/learned it/)
+
+    const tasks = []
+    for (const remaining of [3, 2, 1]) {
+      const turns = screen.getByRole('progressbar', { name: 'Remaining turns for this word' })
+      expect(turns).toHaveAttribute('aria-valuemax', '3')
+      expect(turns).toHaveAttribute('aria-valuenow', String(remaining))
+      tasks.push(await answerTask())
+    }
+    expect(screen.getByText('Retained (1)')).toBeInTheDocument()
+    expect(lastSavedWord().status).toBe(1)
+    click('Back to Dashboard')
+    click(/Learning Mode/)
+    expect(screen.queryByText('New Word')).not.toBeInTheDocument()
+    tasks.push(await answerTask(), await answerTask())
+
+    expect(tasks.sort()).toEqual(['listening', 'listening', 'reverseSelect', 'select', 'select'])
+    expect(lastSavedWord()).toMatchObject({ status: 2, successStreak: 0 })
+  })
+
+  it('opens reviews on schedule and moves spelling from last to first after three completions', async () => {
+    let completedAt = Date.now()
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 2, lastReviewed: completedAt }] } })
+    for (const [level, days] of [1, 2, 3, 5, 8, 13, 21, 30, 30].entries()) {
+      await advance(completedAt + days * DAY - Date.now() - 1)
+      expect(screen.getByRole('button', { name: /Review Mode/ })).toBeDisabled()
+      await advance(1)
+      click(/Review Mode/)
+
+      const tasks = [await answerTask(), await answerTask(), await answerTask()]
+      expect(new Set(tasks).size).toBe(3)
+      expect(tasks[level < 3 ? 2 : 0]).toBe('spelling')
+      expect(lastSavedWord()).toMatchObject({ status: level < 2 ? 2 : 4, successStreak: level + 1 })
+      completedAt = lastSavedWord().lastReviewed
+      await advance(2000)
+      click('Back to Dashboard')
+    }
+  })
+
+  it('checks for overdue words when the tab wakes without running its timer', async () => {
+    const lastReviewed = Date.now()
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 2, lastReviewed }] } })
+    vi.setSystemTime(lastReviewed + DAY)
+    fireEvent.focus(window)
+    await advance(0)
+    expect(screen.getByRole('button', { name: /Review Mode/ })).toBeEnabled()
+    expect(lastSavedWord()).toMatchObject({ status: 3, successStreak: 0 })
+  })
+
+  it('keeps unfinished review progress when reloading more than a day later', async () => {
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 3 }] } })
+    click(/Review Mode/)
+    const first = await answerTask()
+    click('Exit session')
+    const partial = lastSavedWord()
+    await advance(DAY + 1)
+    snapshot('a', { a: { ...german, words: [partial] } })
+
+    click(/Review Mode/)
+    expect(await answerTask()).not.toBe(first)
+    expect(await answerTask()).toBe('spelling')
+    expect(lastSavedWord()).toMatchObject({ status: 2, successStreak: 1 })
+  })
+
+  it('counts a miss towards the three-turn review limit and carries over the remaining task', async () => {
+    snapshot('a', { a: { ...german, words: [{ ...bread, status: 3, successStreak: 3 }] } })
+    click(/Review Mode/)
+    answerSpelling('wrong')
+    await advance(1500)
+    await answerTask()
+    await answerTask()
+    expect(screen.getByText('Retained (1)')).toBeInTheDocument()
+    expect(lastSavedWord()).toMatchObject({ status: 3, successStreak: 3, cumulativeFailures: 1 })
+
+    click('Back to Dashboard')
+    click(/Review Mode/)
+    await answerTask()
+    expect(lastSavedWord()).toMatchObject({ status: 4, successStreak: 4 })
+  })
+
   it.each([
-    ['Learning Mode', answerSentence, { learningProgress: { sentence: 1 } }],
+    ['Learning Mode', answerReverse, { learningProgress: { reverseSelect: 1 } }],
     ['Spelling', answerSpelling, { familiarity: 1 }],
   ])('keeps %s in the original deck when another tab selects a different deck', async (mode, answer, progress) => {
     fireEvent.click(screen.getByText(mode))
@@ -122,9 +224,24 @@ describe('game progress', () => {
   it('ignores a question if the word was deleted in another tab before answering', async () => {
     click(/Learning Mode/)
     snapshot('a', { a: { ...german, words: [{ ...bread, isDeleted: true }] } })
-    answerSentence()
+    answerReverse()
     await advance(4000)
 
+    expect(cloud.setDoc).not.toHaveBeenCalled()
+    expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+  })
+
+  it('does not advance the schedule twice when another tab finishes the same review', async () => {
+    const pending = { ...bread, status: 3, reviewProgress: { reverseSelect: 1, listening: 1 } }
+    snapshot('a', { a: { ...german, words: [pending] } })
+    click(/Review Mode/)
+    const completed = {
+      ...pending, status: 2, successStreak: 1, lastReviewed: Date.now(),
+      reviewProgress: { ...pending.reviewProgress, spelling: 1 },
+    }
+    snapshot('a', { a: { ...german, words: [completed] } })
+    answerSpelling()
+    await advance(1500)
     expect(cloud.setDoc).not.toHaveBeenCalled()
     expect(screen.getByText('Session Complete!')).toBeInTheDocument()
   })
@@ -148,13 +265,13 @@ describe('game progress', () => {
     expect(lastSavedWord()).toMatchObject({ familiarity: 1 })
   })
 
-  it('keeps sentence progress and a deletion made immediately after leaving the session', async () => {
+  it('keeps learning progress and a deletion made immediately after leaving the session', async () => {
     let finishSave
     cloud.setDoc.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
     click(/Learning Mode/)
-    answerSentence()
+    answerReverse()
     await advance(0)
-    expect(lastSavedWord()).toMatchObject({ learningProgress: { sentence: 1 } })
+    expect(lastSavedWord()).toMatchObject({ learningProgress: { reverseSelect: 1 } })
     click('Exit session')
     click('Vocabulary Manager')
     click('Delete das Brot')
@@ -164,7 +281,7 @@ describe('game progress', () => {
     await act(async () => finishSave())
     await advance(4000)
 
-    expect(lastSavedWord()).toMatchObject({ isDeleted: true, learningProgress: { sentence: 1 } })
+    expect(lastSavedWord()).toMatchObject({ isDeleted: true, learningProgress: { reverseSelect: 1 } })
     expect(screen.queryByRole('button', { name: 'Delete das Brot' })).not.toBeInTheDocument()
   })
 

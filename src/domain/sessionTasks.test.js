@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HELL_REQUIREMENTS, pickHellTask } from './sessionTasks.js'
+import { HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges } from './sessionTasks.js'
 
 const completeTask = (progress, task) => ({
   ...progress,
@@ -45,5 +45,27 @@ describe('pickHellTask', () => {
 
     expect(pickHellTask(progress, () => 0.99)).toBe('listening')
     expect(progress).toEqual({ spelling: -4, listening: 'invalid' })
+  })
+})
+
+describe('learning tasks', () => {
+  it('does not repeat a type when another unfinished exercise is available', () => {
+    let word = { status: 0, learningProgress: {} }
+    for (const correct of [false, true, true, true, true, true]) {
+      const task = pickLearningTask(word, () => 0)
+      expect(task).not.toBe(word.lastLearningTask)
+      word = { ...word, ...studyAnswerChanges(word, 'learning', task, correct, 1234) }
+    }
+    expect(word.learningProgress).toEqual({ select: 2, reverseSelect: 1, listening: 2 })
+    expect(word).toMatchObject({ lastReviewed: 1234, status: 2, successStreak: 0, cumulativeFailures: 1 })
+    expect(pickLearningTask(word)).toBeNull()
+  })
+
+  it('retains the relevant counters for legacy learners without requiring spelling or sentence', () => {
+    const word = { status: 1, learningProgress: { select: 2, listening: 2, sentence: 1, spelling: 1 } }
+    expect(pickLearningTask(word)).toBe('reverseSelect')
+    const changes = studyAnswerChanges(word, 'learning', 'reverseSelect', true, 1234)
+    expect(changes.status).toBe(2)
+    expect(changes.learningProgress).toEqual({ ...word.learningProgress, reverseSelect: 1 })
   })
 })

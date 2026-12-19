@@ -33,7 +33,13 @@ import {
   mergeDecksPreservingBoth,
   normalizeDecks
 } from './domain/decks.js';
-import { HELL_REQUIREMENTS, pickHellTask } from './domain/sessionTasks.js';
+import {
+  HELL_REQUIREMENTS, isStageComplete, pickHellTask, pickLearningTask, studyAnswerChanges
+} from './domain/sessionTasks.js';
+import { pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
+import {
+  HISTORY_LIMIT, pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT
+} from './domain/sessionQueue.js';
 import { isSpellingAnswerCorrect } from './domain/spelling.js';
 import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
 import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
@@ -253,14 +259,6 @@ const DEFAULT_VOCAB_SETS = {
 
 
 // --- TYPES & CONSTANTS ---
-const STATUS = {
-  NEW: 0,        // Not Learned
-  LEARNING: 1,   // Learning
-  REVIEW: 2,     // Short Term
-  DRIFTING: 3,   // Drifting
-  MASTERED: 4    // Mastered
-};
-
 const STATUS_LABELS = {
   [STATUS.NEW]: "Not Learned",
   [STATUS.LEARNING]: "Learning",
@@ -268,15 +266,6 @@ const STATUS_LABELS = {
   [STATUS.DRIFTING]: "Drifting",
   [STATUS.MASTERED]: "Mastered"
 };
-
-const PROMOTION_REQ = {
-    sentence: 1,
-    select: 2,
-    listening: 2,
-    spelling: 2
-};
-
-const SESSION_APPEARANCE_LIMIT = 5;
 
 const PART_OF_SPEECH_LABELS = {
   noun: 'Noun',
@@ -359,7 +348,7 @@ const StudyCardPreview = ({ card, onReady, langCode }) => {
 
 // [新增] 專門給 Learning/Review Session 用的句子重組遊戲
 const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
-  const expectedSentence = (card.example || card.german || '').trim();
+  const expectedSentence = (card.example || card.german || '').trim().replace(/\s+/gu, ' ');
   const [scrambledWords, setScrambledWords] = useState(() =>
     shuffleArray(expectedSentence.split(/\s+/).filter(Boolean).map((text, id) => ({ id, text })))
   );
@@ -583,122 +572,59 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [sessionStep, setSessionStep] = useState(0);
   const hasInitializedSession = useRef(false);
 
-  const getTaskForCard = useCallback((card) => {
-    if (!card) return null;
-    if (mode === 'hell') {
-        return pickHellTask(card.hellProgress) || 'spelling';
-    }
-    if (mode === 'review') {
-        const p = card.reviewProgress;
-        const revCount = p.reverseSelect || 0; 
-        const sentCount = p.sentence || 0;
-      
-        let tasks = [];
-        if (p.select < 1) tasks.push('select');
-        if (p.spelling < 2) tasks.push('spelling');
-        if (revCount < 1) tasks.push('reverseSelect');
-        if (sentCount < 1) tasks.push('sentence');
+  const recentIds = useRef([]);
 
-        if (tasks.length > 0) return tasks[Math.floor(Math.random() * tasks.length)];
-        return 'select';
-    }
-    const { learningProgress: p } = card;
-    if (p.select < 2 || p.sentence < 1) { 
-        if (p.select < 2 && p.sentence < 1) return Math.random() > 0.5 ? 'select' : 'sentence';
-        return p.select < 2 ? 'select' : 'sentence';
-    }
-    if (p.listening < 2 || p.spelling < 2) {
-        if (p.listening < 2 && p.spelling < 2) return Math.random() > 0.5 ? 'listening' : 'spelling';
-        return p.listening < 2 ? 'listening' : 'spelling';
-    }
-    return 'select';
-  }, [mode]);
+  const initTaskForCard = useCallback((card, attempted = []) => {
+    let task;
+    if (mode === 'hell') task = pickHellTask(card.hellProgress) || 'spelling';
+    else if (mode === 'review') task = pickReviewTask(card, attempted);
+    else task = pickLearningTask(card);
 
-  const initTaskForCard = useCallback((card, list) => {
-      const task = getTaskForCard(card);
-      setActiveTask(task);
-      const distractors = shuffleArray(list.filter(i => i.id !== card.id && !i.isDeleted)).slice(0, 3);
-      setCurrentOptions(shuffleArray([card, ...distractors]));
-  }, [getTaskForCard]);
+    setActiveTask(task);
+    const distractors = shuffleArray(vocabList.filter(i => i.id !== card.id && !i.isDeleted)).slice(0, 3);
+    setCurrentOptions(shuffleArray([card, ...distractors]));
+  }, [mode, vocabList]);
 
   const pickNext = useCallback((pool, stats) => {
-      if (pool.length === 0) {
-          setIsFinished(true);
-          return;
-      }
-      const nextCard = pool[Math.floor(Math.random() * pool.length)];
-      setCurrentCard(nextCard);
-      setSessionStep(prev => prev + 1);
-
-      if (mode === 'learning' && nextCard.status === STATUS.NEW && (stats[nextCard.id]?.appearances || 0) === 0) {
-          setShowPreview(true);
-      } else {
-          initTaskForCard(nextCard, vocabList);
-      }
-  }, [initTaskForCard, mode, vocabList]);
+    const nextCard = mode === 'hell'
+      ? pool[Math.floor(Math.random() * pool.length)]
+      : pickSessionCard(pool, stats, recentIds.current);
+    if (!nextCard) {
+      setIsFinished(true);
+      return;
+    }
+    setCurrentCard(nextCard);
+    setSessionStep(prev => prev + 1);
+    const { appearances, attempted } = stats[nextCard.id];
+    if (mode === 'learning' && nextCard.status === STATUS.NEW && appearances === 0) {
+      setShowPreview(true);
+    } else {
+      initTaskForCard(nextCard, attempted);
+    }
+  }, [initTaskForCard, mode]);
 
   useEffect(() => {
     if (hasInitializedSession.current) return;
     hasInitializedSession.current = true;
 
-    let candidates = [];
-    const activeList = vocabList.filter(i => !i.isDeleted);
-
-    if (mode === 'learning') {
-       const pool = activeList.filter(i => i.status === STATUS.NEW || i.status === STATUS.LEARNING);
-       const learning = pool.filter(i => i.status === STATUS.LEARNING);
-       const brandNew = pool.filter(i => i.status === STATUS.NEW);
-       candidates = [...learning];
-       if (candidates.length < 8) candidates = [...candidates, ...shuffleArray(brandNew).slice(0, 8 - candidates.length)];
-    } else if (mode === 'review') {
-      const driftingPool = activeList.filter(i => i.status === STATUS.DRIFTING);
-      const hasAnyReviewProgress = (progress) => (
-        (progress?.select || 0) > 0 ||
-        (progress?.spelling || 0) > 0 ||
-        (progress?.reverseSelect || 0) > 0 ||
-        (progress?.sentence || 0) > 0
-      );
-      const withProgress = driftingPool.filter(i => hasAnyReviewProgress(i.reviewProgress));
-      const noProgress = driftingPool.filter(i => !hasAnyReviewProgress(i.reviewProgress));
-
-      candidates = withProgress.length >= 10
-        ? shuffleArray(withProgress).slice(0, 10)
-        : [...withProgress, ...shuffleArray(noProgress).slice(0, 10 - withProgress.length)];
-    } else if (mode === 'hell') {
-       candidates = shuffleArray(activeList.filter(i => i.isNigate)).slice(0, 4);
-    }
-
+    const candidates = mode === 'hell'
+      ? shuffleArray(vocabList.filter(item => !item.isDeleted && item.isNigate)).slice(0, 4)
+      : selectSessionPool(vocabList, mode);
     if (candidates.length === 0) {
       onComplete([]);
       return;
     }
 
-    const stats = Object.fromEntries(candidates.map(card => [card.id, { appearances: 0 }]));
+    if (mode !== 'hell') recentIds.current = recentSessionIds(vocabList);
+    const stats = Object.fromEntries(candidates.map(card => [card.id, { appearances: 0, attempted: [] }]));
     setSessionStats(stats);
     setActivePool(candidates);
     pickNext(candidates, stats);
   }, [mode, onComplete, pickNext, vocabList]);
 
-  const checkPromotion = (card) => {
-      if (mode === 'learning') {
-          const p = card.learningProgress;
-          return p.sentence >= PROMOTION_REQ.sentence && 
-                 p.select >= PROMOTION_REQ.select && 
-                 p.listening >= PROMOTION_REQ.listening && 
-                 p.spelling >= PROMOTION_REQ.spelling;
-      }
-      if (mode === 'review') {
-        return (card.reviewProgress.select || 0) >= 1 &&
-        (card.reviewProgress.spelling || 0) >= 2 &&
-        (card.reviewProgress.reverseSelect || 0) >= 1 &&
-        (card.reviewProgress.sentence || 0) >= 1;
-      }
-      return false;
-  };
-
   const handlePreviewDone = () => {
-      setShowPreview(false);
-      initTaskForCard(currentCard, vocabList);
+    setShowPreview(false);
+    initTaskForCard(currentCard);
   };
 
   const handleAnswer = (optionId, isCorrect) => {
@@ -717,51 +643,37 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
 
     const stats = sessionStats[currentCard.id];
     const appearances = stats.appearances + 1;
-    const updatedStats = { ...sessionStats, [currentCard.id]: { appearances } };
+    const attempted = [...stats.attempted, activeTask];
+    const updatedStats = { ...sessionStats, [currentCard.id]: { appearances, attempted } };
+    recentIds.current = [...recentIds.current, currentCard.id].slice(-HISTORY_LIMIT);
     setSessionStats(updatedStats);
 
     // Score against the latest saved word, without copying the question's old text or flags.
     const updatedCard = updateWord(currentCard.id, word => {
+      if (mode !== 'hell') return studyAnswerChanges(word, mode, activeTask, isCorrect, Date.now());
+
       const changes = { lastInteraction: Date.now() };
-      if (mode === 'hell') {
-        const progress = { ...word.hellProgress };
-        if (isCorrect) progress[activeTask]++;
-        const cleared = isCorrect && progress.spelling >= HELL_REQUIREMENTS.spelling
-          && progress.listening >= HELL_REQUIREMENTS.listening;
-        changes.hellProgress = cleared || !isCorrect ? { spelling: 0, listening: 0 } : progress;
-        if (cleared) {
-          changes.isNigate = false;
-          changes.cumulativeFailures = 0;
-          if (word.status > STATUS.LEARNING) changes.status = STATUS.REVIEW;
-        }
-        return changes;
-      }
-
-      if (!isCorrect) {
-        changes.cumulativeFailures = word.cumulativeFailures + 1;
-        if (changes.cumulativeFailures >= 2 && !word.isNigate) {
-          changes.isNigate = true;
-          changes.successStreak = 0;
-        }
-        return changes;
-      }
-
-      const field = mode === 'learning' ? 'learningProgress' : 'reviewProgress';
-      changes[field] = { ...word[field], [activeTask]: (word[field][activeTask] || 0) + 1 };
-      if (word.status === STATUS.NEW) changes.status = STATUS.LEARNING;
-      if (checkPromotion({ ...word, ...changes })) {
-        changes.lastReviewed = changes.lastInteraction;
-        changes.successStreak = mode === 'review' ? word.successStreak + 1 : 0;
-        changes.status = changes.successStreak >= 3 ? STATUS.MASTERED : STATUS.REVIEW;
+      const progress = { ...word.hellProgress };
+      if (isCorrect) progress[activeTask]++;
+      const cleared = isCorrect && progress.spelling >= HELL_REQUIREMENTS.spelling
+        && progress.listening >= HELL_REQUIREMENTS.listening;
+      changes.hellProgress = cleared || !isCorrect ? { spelling: 0, listening: 0 } : progress;
+      if (cleared) {
+        changes.isNigate = false;
+        changes.cumulativeFailures = 0;
+        // A pending review must survive Hell Training with its existing plan.
+        if (word.status > STATUS.LEARNING && word.status !== STATUS.DRIFTING) changes.status = STATUS.REVIEW;
       }
       return changes;
     });
 
     const promoted = updatedCard && isCorrect && (
-      mode === 'hell' ? !updatedCard.isNigate : checkPromotion(updatedCard)
+      mode === 'hell' ? !updatedCard.isNigate : isStageComplete(updatedCard, mode)
     );
     const failed = mode === 'hell' && !isCorrect;
-    const retained = mode !== 'hell' && appearances >= SESSION_APPEARANCE_LIMIT;
+    // In Review each planned task gets one attempt per session, including misses.
+    const retained = mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
+      || (mode === 'review' && updatedCard && !pickReviewTask(updatedCard, attempted)));
     const nextPool = !updatedCard || promoted || failed || retained
       ? activePool.filter(card => card.id !== currentCard.id)
       : activePool.map(card => card.id === currentCard.id ? updatedCard : card);
@@ -846,6 +758,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   }
 
   if (!currentCard) return <div className="p-10 text-center">Loading session...</div>;
+  const remainingTurns = Math.max(0, SESSION_APPEARANCE_LIMIT - sessionStats[currentCard.id].appearances);
 
   if (showPromotion) {
       const isMasterPromotion = currentCard.status === STATUS.MASTERED;
@@ -877,7 +790,10 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
        </div>
        {mode !== 'hell' && (
          <>
-           <div role="progressbar" aria-label="Remaining turns for this word" aria-valuemin={0} aria-valuemax={5} aria-valuenow={Math.max(0, 5 - (sessionStats[currentCard.id]?.appearances || 0))} className="h-1 bg-slate-200 w-full"><div className="h-full bg-indigo-500 transition-all duration-300" style={{ width: `${((5 - (sessionStats[currentCard.id]?.appearances || 0)) / 5) * 100}%` }} /></div>
+           <div role="progressbar" aria-label="Remaining turns for this word" aria-valuemin={0}
+             aria-valuemax={SESSION_APPEARANCE_LIMIT} aria-valuenow={remainingTurns} className="h-1 bg-slate-200 w-full">
+             <div className="h-full bg-indigo-500 transition-all duration-300" style={{ width: `${remainingTurns / SESSION_APPEARANCE_LIMIT * 100}%` }} />
+           </div>
            <div role="status" aria-live="polite" className="sr-only">
              {feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong' ? `Incorrect. The correct answer is ${currentCard.german}.` : ''}
            </div>
@@ -2346,6 +2262,7 @@ const patchDeckWord = (deck, id, getChanges) => {
   const word = deck.words[index];
   if (!word || word.isDeleted) return null;
   const changes = getChanges(word);
+  if (!changes) return null;
   const updated = normalizeVocabItem({ ...word, ...changes });
   const words = [...deck.words];
   words[index] = updated;
@@ -2642,74 +2559,34 @@ const App = () => {
     setSaveError('');
     setSyncEpoch(epoch => epoch + 1);
   };
-  // --- Time decay: move REVIEW / MASTERED words into DRIFTING after enough time ---
+  // Check once at load, at the nearest deadline, and after the tab wakes up.
   useEffect(() => {
-  if (!cloudLoaded || authMergeRef.current || failedSaveRef.current || !currentDeckId || !currentDeck?.words?.length) return;
-
-  // For testing, keep this at 10 seconds. Change back to 24 * 60 * 60 * 1000 for production.
-  const ONE_DAY = 24 * 60 * 60 * 1000;
-  const now = Date.now();
-  let hasChanges = false;
-
-  const updatedWords = currentDeck.words.map(item => {
-    if (item.isDeleted || item.isNigate) return item;
-
-    let newItem = { ...item };
-    const lastTouch = newItem.lastReviewed || newItem.lastInteraction || 0;
-    const timeDiff = now - lastTouch;
-
-    if (newItem.status === STATUS.REVIEW && timeDiff > ONE_DAY) {
-      newItem = {
-        ...newItem,
-        status: STATUS.DRIFTING,
-        reviewProgress: { spelling: 0, select: 0, reverseSelect: 0, sentence: 0 }
-      };
-      hasChanges = true;
-    }
-
-    if (newItem.status === STATUS.MASTERED && timeDiff > ONE_DAY * 5) {
-      newItem = {
-        ...newItem,
-        status: STATUS.DRIFTING,
-        successStreak: 0,
-        reviewProgress: { spelling: 0, select: 0, reverseSelect: 0, sentence: 0 }
-      };
-      hasChanges = true;
-    }
-
-    if (newItem.status === STATUS.DRIFTING) {
-      const hasProgress =
-        (newItem.reviewProgress?.select || 0) > 0 ||
-        (newItem.reviewProgress?.spelling || 0) > 0 ||
-        (newItem.reviewProgress?.reverseSelect || 0) > 0 ||
-        (newItem.reviewProgress?.sentence || 0) > 0;
-
-      const lastInteraction = newItem.lastInteraction || now;
-
-      if (hasProgress && now - lastInteraction > ONE_DAY) {
-        newItem = {
-          ...newItem,
-          reviewProgress: { spelling: 0, select: 0, reverseSelect: 0, sentence: 0 }
-        };
-        hasChanges = true;
+    if (!cloudLoaded || !currentDeckId || !currentDeck.words.length) return;
+    let timer;
+    const checkSchedule = () => {
+      window.clearTimeout(timer);
+      if (authMergeRef.current || failedSaveRef.current || auth.currentUser?.uid !== user?.uid) return;
+      const latest = decksRef.current;
+      const deck = latest[currentDeckId];
+      if (!deck) return;
+      const { words, nextDue } = refreshSchedule(deck.words, Date.now());
+      if (words !== deck.words) {
+        applyDecksAndSave({ ...latest, [currentDeckId]: { ...deck, words } },
+          currentDeckId, { changedDeckIds: [currentDeckId] });
+      } else if (Number.isFinite(nextDue)) {
+        // A 30-day delay exceeds the browser's single-timer limit.
+        timer = window.setTimeout(checkSchedule, Math.min(2_147_483_647, Math.max(0, nextDue - Date.now())));
       }
-    }
-
-    return newItem;
-  });
-
-  if (!hasChanges) return;
-
-  const newDecks = {
-    ...decks,
-    [currentDeckId]: {
-      ...currentDeck,
-      words: updatedWords
-    }
-  };
-
-  applyDecksAndSave(newDecks, currentDeckId, { changedDeckIds: [currentDeckId] });
-  }, [applyDecksAndSave, cloudLoaded, currentDeckId, currentDeck, decks]);
+    };
+    checkSchedule();
+    window.addEventListener('focus', checkSchedule);
+    document.addEventListener('visibilitychange', checkSchedule);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', checkSchedule);
+      document.removeEventListener('visibilitychange', checkSchedule);
+    };
+  }, [applyDecksAndSave, cloudLoaded, currentDeckId, currentDeck, user]);
 
   const mergePendingIntoUser = useCallback(async (pending, targetUser) => {
     if (!pending || !targetUser || targetUser.isAnonymous) {

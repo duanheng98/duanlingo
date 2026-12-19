@@ -108,6 +108,7 @@ describe('normalizeVocabItem', () => {
     expect(normalized.learningProgress).toEqual({
       sentence: 0,
       select: 3,
+      reverseSelect: 0,
       listening: 0,
       spelling: 0,
       customExercise: 1,
@@ -116,6 +117,7 @@ describe('normalizeVocabItem', () => {
       spelling: 0,
       select: 0,
       reverseSelect: 2,
+      listening: 0,
       sentence: 0,
     })
     expect(normalized.hellProgress).toEqual({

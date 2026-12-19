@@ -1,3 +1,5 @@
+import { completeReview, completeStage, getReviewPlan, pickReviewTask, STATUS } from './reviewSchedule.js'
+
 export const HELL_REQUIREMENTS = Object.freeze({
   spelling: 3,
   listening: 2,
@@ -32,4 +34,56 @@ export const pickHellTask = (progress = {}, random = Math.random) => {
   const spellingShare = HELL_REQUIREMENTS.spelling
     / (HELL_REQUIREMENTS.spelling + HELL_REQUIREMENTS.listening)
   return random() < spellingShare ? 'spelling' : 'listening'
+}
+
+const LEARNING_TARGETS = { select: 2, reverseSelect: 1, listening: 2 }
+
+export const pickLearningTask = (word, random = Math.random) => {
+  const remaining = task => LEARNING_TARGETS[task] - safeProgress(word.learningProgress?.[task])
+  const open = Object.keys(LEARNING_TARGETS).filter(task => remaining(task) > 0)
+  if (open.length <= 1) return open[0] ?? null
+
+  // Spend the larger quotas first so the last two turns can still be different.
+  const alternatives = open.filter(task => task !== word.lastLearningTask)
+  const largest = Math.max(...alternatives.map(remaining))
+  const choices = alternatives.filter(task => remaining(task) === largest)
+  return choices[Math.floor(random() * choices.length)]
+}
+
+export const isStageComplete = (word, mode) => mode === 'learning'
+  ? Object.entries(LEARNING_TARGETS).every(([task, count]) => safeProgress(word.learningProgress?.[task]) >= count)
+  : pickReviewTask(word) === null
+
+// Return only the progress fields touched by this answer. Store the plan even
+// on a miss so a reload or a NIGATE streak reset cannot change the pending tasks.
+export const studyAnswerChanges = (word, mode, task, correct, now) => {
+  const changes = { lastInteraction: now }
+  if (mode === 'review') {
+    // A second tab may already have answered this task or finished the review.
+    if (word.status !== STATUS.DRIFTING || word.reviewProgress?.[task] > 0) return null
+    changes.reviewPlan = getReviewPlan(word)
+    if (!changes.reviewPlan.includes(task)) return null
+  } else {
+    if (word.status !== STATUS.NEW && word.status !== STATUS.LEARNING) return null
+    if (safeProgress(word.learningProgress?.[task]) >= LEARNING_TARGETS[task]) return null
+    changes.lastLearningTask = task
+    if (word.status === STATUS.NEW) changes.status = STATUS.LEARNING
+  }
+
+  if (!correct) {
+    changes.cumulativeFailures = (word.cumulativeFailures || 0) + 1
+    if (changes.cumulativeFailures >= 2 && !word.isNigate) {
+      changes.isNigate = true
+      changes.successStreak = 0
+    }
+    return changes
+  }
+
+  const field = mode === 'learning' ? 'learningProgress' : 'reviewProgress'
+  changes[field] = { ...word[field], [task]: safeProgress(word[field]?.[task]) + 1 }
+  const updated = { ...word, ...changes }
+  if (isStageComplete(updated, mode)) {
+    Object.assign(changes, mode === 'learning' ? completeStage(0, now) : completeReview(updated, now))
+  }
+  return changes
 }

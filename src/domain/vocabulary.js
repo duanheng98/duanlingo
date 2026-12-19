@@ -1,6 +1,7 @@
 const LEARNING_PROGRESS_DEFAULTS = Object.freeze({
   sentence: 0,
   select: 0,
+  reverseSelect: 0,
   listening: 0,
   spelling: 0,
 })
@@ -9,6 +10,7 @@ const REVIEW_PROGRESS_DEFAULTS = Object.freeze({
   spelling: 0,
   select: 0,
   reverseSelect: 0,
+  listening: 0,
   sentence: 0,
 })
 
