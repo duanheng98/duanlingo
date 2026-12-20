@@ -214,6 +214,7 @@ describe('game sounds', () => {
     const { voices } = fakeAudio()
     const sounds = await import('./gameSounds.js')
     const limits = {
+      countdown: 300, charge: 500, load: 100, shot: 300, warning: 200, breach: 350,
       pop: 60, flip: 100, match: 200, wrong: 150, timeout: 250,
       promoted: 300, review: 300, mastered: 800, cleared: 800, complete: 800, perfect: 800,
     }

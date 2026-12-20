@@ -45,6 +45,8 @@ import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
 import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
 import { TranslationGame } from './components/TranslationGame.jsx';
+import { WordDefense } from './components/WordDefense.jsx';
+import { collectDefenseWord, defenseWords, finishDefenseBatch, DEFENSE_BATCH_SIZE } from './domain/defenseQueue.js';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
@@ -55,6 +57,7 @@ import { ComboBadge } from './components/ComboBadge.jsx';
 import { SoundSettings } from './components/SoundSettings.jsx';
 import { 
   BookOpen, 
+  Swords,
   Gamepad2, 
   Clock, 
   Heart, 
@@ -518,7 +521,22 @@ const studyFeedbackMs = (task, correct) => {
   return 1500;
 };
 
-const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage }) => {
+// Capture the original ten on entry. A save, a new snapshot, or consuming
+// the queue on the final hit must not dismiss or reshuffle a running battle.
+const DefenseFinale = ({ queue, onVictory, onExit, targetLanguage, children }) => {
+  const [batch, setBatch] = useState(() => queue.slice(0, DEFENSE_BATCH_SIZE));
+  if (batch.length < DEFENSE_BATCH_SIZE) return children;
+  return (
+    <WordDefense
+      words={batch}
+      targetLanguage={targetLanguage}
+      onVictory={() => onVictory(batch.map(word => word.id))}
+      onExit={onExit || (() => setBatch([]))}
+    />
+  );
+};
+
+const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage, queue, onDefenseVictory }) => {
   const { combo, bestCombo, correctCount, total, perfect, answer, finish } = useRoundFeedback();
   const [notice, setNotice] = useState(null);
   const celebrationTimer = useRef(null);
@@ -636,7 +654,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
         if (word.status > STATUS.LEARNING && word.status !== STATUS.DRIFTING) changes.status = STATUS.REVIEW;
       }
       return changes;
-    });
+    }, mode);
 
     const promoted = updatedCard && isCorrect && (
       mode === 'hell' ? !updatedCard.isNigate : isStageComplete(updatedCard, mode)
@@ -693,12 +711,16 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
 
   if (isFinished) {
     return (
+      <DefenseFinale queue={queue} onVictory={onDefenseVictory} targetLanguage={targetLanguage}>
         <div className="flex h-full flex-col items-center overflow-y-auto bg-slate-50 p-5">
             <div className="question-enter my-auto w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-xl">
                 <div className="mx-auto mb-3 grid size-16 place-items-center rounded-2xl bg-amber-50 text-amber-500">
                   <Trophy className="size-9" />
                 </div>
                 <h2 className="text-2xl font-bold text-slate-800 mb-2">Session Complete!</h2>
+                {mode !== 'hell' && (
+                  <p className="mt-1 text-xs font-bold text-indigo-600">Word Defense · {Math.min(queue.length, DEFENSE_BATCH_SIZE)}/{DEFENSE_BATCH_SIZE} words</p>
+                )}
                 {total > 0 && (
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm font-bold text-slate-600">
                     {perfect && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-amber-800"><Sparkles size={14} /> Perfect!</span>}
@@ -753,6 +775,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
                 <button onClick={onComplete} className="w-full bg-slate-800 text-white py-3 rounded-xl font-bold hover:bg-slate-900 transition-colors">Back to Dashboard</button>
             </div>
         </div>
+      </DefenseFinale>
     );
   }
 
@@ -1670,7 +1693,28 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
 
 // --- DASHBOARD (Strictly Defined Before App) ---
 // --- DASHBOARD (修改版：加入 Google 登入) ---
-const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage, onSwitchDeck, onLogin, onLogout }) => {
+const DefenseMeter = ({ count, label, onStart }) => {
+  if (count >= DEFENSE_BATCH_SIZE) return (
+    <button type="button" aria-label={`Start ${label} Word Defense`} onClick={onStart}
+      className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-xl bg-indigo-950 px-4 text-sm font-bold text-white">
+      <Swords className="size-4 text-amber-300" />Word Defense
+      <span className="ml-auto text-xs text-amber-300">{label} · Ready</span><ArrowRight className="size-4" />
+    </button>
+  );
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+      <Swords className="size-3.5 text-indigo-500" /> Word Defense
+      <div aria-hidden="true" className="flex flex-1 gap-0.5">
+        {Array.from({ length: DEFENSE_BATCH_SIZE }, (_, index) => (
+          <div key={index} className={`h-1.5 flex-1 rounded-full ${index < count ? 'bg-indigo-500' : 'bg-slate-200'}`} />
+        ))}
+      </div>
+      <span>{count}/{DEFENSE_BATCH_SIZE}</span>
+    </div>
+  );
+};
+
+const Dashboard = ({ vocabList, defenseQueues, onStartMode, onOpenVocab, user, currentLanguage, onSwitchDeck, onLogin, onLogout }) => {
   // 計算統計數據
   const stats = {
       new: vocabList.filter(i => i.status === STATUS.NEW && !i.isDeleted).length,
@@ -1753,16 +1797,22 @@ const Dashboard = ({ vocabList, onStartMode, onOpenVocab, user, currentLanguage,
                   <button type="button" onClick={() => onStartMode('vocab')} className="mt-4 min-h-11 rounded-xl bg-indigo-600 px-5 py-2 font-bold text-white">Open Vocabulary Manager</button>
                 </div>
               )}
+              <div>
               <button onClick={() => onStartMode('learning')} disabled={stats.new + stats.learning === 0} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
                   <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center"><BookOpen className="w-5 h-5 text-indigo-600" /></div>
                   <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Learning Mode</h3><p className="text-slate-500 text-xs">Learn new words & promote</p></div>
                   <ArrowRight className="text-slate-300 w-5 h-5" />
               </button>
+              <DefenseMeter count={defenseQueues.learning.length} label="Learning" onStart={() => onStartMode('defense-learning')} />
+              </div>
+              <div>
               <button onClick={() => onStartMode('review')} disabled={stats.drifting === 0} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
                   <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center"><RotateCcw className="w-5 h-5 text-orange-600" /></div>
                   <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Review Mode</h3><p className="text-slate-500 text-xs">Recover drifting words</p></div>
                   <ArrowRight className="text-slate-300 w-5 h-5" />
               </button>
+              <DefenseMeter count={defenseQueues.review.length} label="Review" onStart={() => onStartMode('defense-review')} />
+              </div>
               
               {/* (其餘 Arcade Buttons 維持不變，篇幅關係這邊省略，請保留原有的按鈕程式碼) */}
                {stats.nigate > 0 && (
@@ -2057,7 +2107,7 @@ const withTimeout = (promise, timeoutMs, message) => new Promise((resolve, rejec
 
 // Apply a word edit to the latest version of its deck, including when a cloud
 // snapshot arrives while an earlier save is in flight.
-const patchDeckWord = (deck, id, getChanges) => {
+const patchDeckWord = (deck, id, getChanges, studyMode) => {
   if (!deck || id == null) return null;
   const index = deck.words.findIndex(word => word.id === id);
   const word = deck.words[index];
@@ -2067,7 +2117,13 @@ const patchDeckWord = (deck, id, getChanges) => {
   const updated = normalizeVocabItem({ ...word, ...changes });
   const words = [...deck.words];
   words[index] = updated;
-  return { deck: { ...deck, words }, updated, changes };
+  const completed = changes.status === STATUS.REVIEW || changes.status === STATUS.MASTERED;
+  const nextDeck = { ...deck, words };
+  return {
+    deck: completed ? collectDefenseWord(nextDeck, studyMode, id) : nextDeck,
+    updated,
+    changes,
+  };
 };
 
 // --- APP ROOT (COMPLETE REWRITE) ---
@@ -2078,6 +2134,11 @@ const App = () => {
   const setView = nextView => setNavigation(previous => ({ ...previous, view: nextView }));
   const [decks, setDecks] = useState({});
   const currentDeck = decks[currentDeckId] || EMPTY_DECK;
+  const defenseQueues = useMemo(() => ({
+    learning: defenseWords(currentDeck, 'learning'),
+    review: defenseWords(currentDeck, 'review'),
+  }), [currentDeck]);
+  const defenseMode = view.startsWith('defense-') ? view.slice('defense-'.length) : view;
   const currentSpeechCode = SUPPORTED_LANGUAGES.find(l => l.code === currentDeck.language)?.speechCode || 'de-DE';
   const vocabList = currentDeck.words || [];
 
@@ -2287,10 +2348,15 @@ const App = () => {
         const deferred = deferredSnapshotRef.current;
         if (deferred?.uid === userId && payload.decks) {
           if (options.wordChange) {
-            const { id, changes } = options.wordChange;
-            const result = patchDeckWord(deferred.decks[resolvedActiveId], id, () => changes);
+            const { id, changes, studyMode } = options.wordChange;
+            const result = patchDeckWord(deferred.decks[resolvedActiveId], id, () => changes, studyMode);
             if (!result) return; // The deck or word was deleted while this save waited.
             payload.decks[resolvedActiveId] = result.deck;
+          } else if (options.defenseVictory) {
+            const { mode, ids } = options.defenseVictory;
+            const latest = deferred.decks[resolvedActiveId];
+            if (!latest) return;
+            payload.decks[resolvedActiveId] = finishDefenseBatch(latest, mode, ids);
           }
           const decks = options.replaceAll ? { ...safeDecks } : { ...deferred.decks, ...payload.decks };
           for (const id of options.deletedDeckIds || []) delete decks[id];
@@ -2636,16 +2702,28 @@ const App = () => {
 
   // The callback is bound to the open deck. Read the current record at commit time
   // so an older question cannot restore a removed word or undo newer edits.
-  const updateWord = (id, getChanges) => {
+  const updateWord = (id, getChanges, studyMode) => {
     if (!canMutateCloudData()) return null;
     const previousDecks = decksRef.current;
-    const result = patchDeckWord(previousDecks[currentDeckId], id, getChanges);
+    const result = patchDeckWord(previousDecks[currentDeckId], id, getChanges, studyMode);
     if (!result) return null;
     applyDecksAndSave({ ...previousDecks, [currentDeckId]: result.deck }, currentDeckId, {
       changedDeckIds: [currentDeckId],
-      wordChange: { id, changes: result.changes }
+      wordChange: { id, changes: result.changes, studyMode }
     });
     return result.updated;
+  };
+
+  const handleDefenseVictory = ids => {
+    if (!canMutateCloudData()) return;
+    const previousDecks = decksRef.current;
+    const deck = previousDecks[currentDeckId];
+    if (!deck) return;
+    const updated = finishDefenseBatch(deck, defenseMode, ids);
+    applyDecksAndSave({ ...previousDecks, [currentDeckId]: updated }, currentDeckId, {
+      changedDeckIds: [currentDeckId],
+      defenseVictory: { mode: defenseMode, ids },
+    });
   };
 
   const handleArcadeCorrect = card => updateWord(card.id, word => ({
@@ -2907,6 +2985,7 @@ const App = () => {
           {view === 'home' && (
               <Dashboard 
                   vocabList={vocabList} 
+                  defenseQueues={defenseQueues}
                   onStartMode={mode => {
                     if (['learning', 'review', 'hell'].includes(mode)) primeSpeech(currentSpeechCode);
                     if (mode !== 'vocab') beginGameSounds();
@@ -2922,9 +3001,20 @@ const App = () => {
               />
           )}
 
+          {view.startsWith('defense-') && (
+              <DefenseFinale
+                  queue={defenseQueues[defenseMode]}
+                  targetLanguage={currentDeck.language}
+                  onVictory={handleDefenseVictory}
+                  onExit={() => setView('home')}
+              />
+          )}
+
           {(view === 'learning' || view === 'review' || view === 'hell') && (
               <SessionController 
                   mode={view} 
+                  queue={defenseQueues[view] ?? []}
+                  onDefenseVictory={handleDefenseVictory}
                   vocabList={vocabList} 
                   langCode={currentSpeechCode}
                   targetLanguage={currentDeck.language}

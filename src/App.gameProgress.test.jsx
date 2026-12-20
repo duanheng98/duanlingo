@@ -143,6 +143,99 @@ describe('game progress', () => {
     expect(screen.getByText('Promoted / Cleared (2)')).toBeInTheDocument()
   })
 
+  describe('Word Defense batches', () => {
+    const ids = Array.from({ length: 9 }, (_, i) => i + 2)
+    const collected = () => ids.map(id => ({
+      id, german: `Wort ${id}`, english: `word ${id}`, status: 2, lastReviewed: Date.now(),
+    }))
+    const savedDeck = () => cloud.setDoc.mock.lastCall[1].decks.a
+    const playCountdown = async () => {
+      expect(screen.queryByText('Session Complete!')).not.toBeInTheDocument()
+      expect(screen.getByText('3')).toBeInTheDocument()
+      for (let second = 0; second < 4; second++) await advance(1000)
+    }
+
+    it('does not count a partially learned word or combine the two modes to reach ten', async () => {
+      const partial = { ...bread, learningProgress: { select: 1, reverseSelect: 1, listening: 2 } }
+      const defense = { learning: ids, review: [2] }
+      snapshot('a', { a: { ...german, words: [partial, ...collected()], defense } })
+      click(/Learning Mode/)
+      for (let turn = 0; turn < 3; turn++) await answerTask()
+
+      expect(screen.getByText('Retained (1)')).toBeInTheDocument()
+      expect(savedDeck().defense).toEqual(defense)
+      click('Back to Dashboard')
+      expect(screen.queryByRole('button', { name: /Start (Learning|Review) Word Defense/ })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['Learning', 'learning', 'review', bread, answerReverse],
+      ['Review', 'review', 'learning', { ...bread, status: 3, reviewProgress: { reverseSelect: 1, listening: 1 } }, answerSpelling],
+    ])('saves the tenth %s completion with the answer and allows replay after leaving', async (title, mode, other, word, answer) => {
+      const defense = { [mode]: ids, [other]: [2, 4] }
+      snapshot('a', { a: { ...german, words: [word, ...collected()], defense } })
+      click(new RegExp(`${title} Mode`))
+      answer()
+      await advance(600)
+      expect(cloud.setDoc).toHaveBeenCalledOnce()
+      expect(lastSavedWord()).toMatchObject({ status: 2 })
+      expect(savedDeck().defense).toEqual({ [mode]: [...ids, word.id], [other]: [2, 4] })
+      await playCountdown()
+      click('Pause')
+      click('Leave battle')
+      expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+      click('Back to Dashboard')
+
+      // Reload the saved batch. There are no regular tasks left to unlock it again.
+      snapshot('a', { a: savedDeck() })
+      expect(screen.getByRole('button', { name: new RegExp(`${title} Mode`) })).toBeDisabled()
+      click(`Start ${title} Word Defense`)
+      await playCountdown()
+      expect(cloud.setDoc).toHaveBeenCalledOnce()
+    })
+
+    it('waits for the end of the session and consumes only the ten played IDs from the latest deck on victory', async () => {
+      const pending = [bread, { ...bread, id: 11, german: 'das Haus', english: 'house' }]
+      const words = [...pending, ...collected()]
+      snapshot('a', { a: { ...german, words, defense: { learning: ids, review: [4] } } })
+      click(/Learning Mode/)
+      const first = pending.find(word => screen.queryByRole('heading', { name: word.german }))
+      const overflow = pending.find(word => word !== first)
+      click(first.english)
+      await advance(600)
+      click(overflow.english)
+      await advance(600)
+      const batch = [...ids, first.id]
+      expect(savedDeck().defense.learning).toEqual([...batch, overflow.id])
+      await playCountdown()
+
+      // A newer snapshot adds a review and switches the cloud default during the battle.
+      const latest = savedDeck()
+      snapshot('b', { a: { ...latest, defense: { ...latest.defense, review: [4, 5] } }, b: spanish })
+      for (let wave = 1; wave <= 3; wave++) {
+        const prompt = wave === 1 ? 'german' : 'english'
+        const answer = wave === 1 ? 'english' : 'german'
+        for (let hit = 0; hit < 10; hit++) {
+          const monster = screen.getAllByLabelText(/^Monster: /)[0]
+          const word = words.find(item => monster.getAttribute('aria-label') === `Monster: ${item[prompt]}`)
+          expect(batch).toContain(word.id)
+          fireEvent.click(monster)
+          fireEvent.click(screen.getByLabelText(`Cannon: ${word[answer]}`))
+        }
+        await advance(2000)
+      }
+
+      expect(cloud.setDoc).toHaveBeenCalledTimes(3)
+      expect(cloud.setDoc.mock.lastCall[1].decks).not.toHaveProperty('b')
+      expect(savedDeck().defense).toEqual({ learning: [overflow.id], review: [4, 5] })
+      expect(savedDeck().words).toEqual(latest.words)
+      click('Continue')
+      expect(screen.getByText('Session Complete!')).toBeInTheDocument()
+      click('Back to Dashboard')
+      expect(screen.queryByRole('button', { name: 'Start Learning Word Defense' })).not.toBeInTheDocument()
+    })
+  })
+
   it('waits for the listening prompt to finish after a quick answer without replaying it', async () => {
     const word = { ...bread, learningProgress: { select: 3, reverseSelect: 2, listening: 2 } }
     snapshot('a', { a: { ...german, words: [word] } })

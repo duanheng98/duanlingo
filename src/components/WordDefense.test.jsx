@@ -1,0 +1,179 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WordDefense } from './WordDefense.jsx'
+
+const words = [
+  ['das Brot', 'bread'], ['der Hund', 'dog'], ['die Katze', 'cat'], ['der Apfel', 'apple'],
+  ['das Haus', 'house'], ['das Wasser', 'water'], ['die Milch', 'milk'], ['das Buch', 'book'],
+  ['die Sonne', 'sun'], ['der Mond', 'moon'],
+].map(([german, english], index) => ({ id: index + 1, german, english }))
+
+const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const button = name => screen.getByRole('button', { name })
+const monsters = () => screen.getAllByRole('button', { name: /^Monster: / })
+const cannons = () => screen.getAllByRole('button', { name: /^Cannon: / })
+const expectHits = hits => {
+  expect(screen.getByRole('progressbar', { name: 'Battle progress' })).toHaveAttribute('aria-valuenow', String(hits))
+}
+
+const match = (wave = 1) => {
+  const monster = monsters()[0]
+  const prompt = wave === 1 ? 'german' : 'english'
+  const answer = wave === 1 ? 'english' : 'german'
+  const word = words.find(item => monster.getAttribute('aria-label') === `Monster: ${item[prompt]}`)
+  return { monster, word, cannon: button(`Cannon: ${word[answer]}`) }
+}
+
+const start = async () => {
+  vi.useFakeTimers()
+  const onVictory = vi.fn()
+  const onExit = vi.fn()
+  render(<WordDefense words={words} onVictory={onVictory} onExit={onExit} />)
+  for (let second = 0; second < 4; second++) await advance(1000)
+  return { onVictory, onExit }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+describe('Word Defense', () => {
+  it('prevents scoring during the countdown, then starts with four targets and six cannons', async () => {
+    vi.useFakeTimers()
+    render(<WordDefense words={words} onVictory={vi.fn()} onExit={vi.fn()} />)
+    for (const number of ['3', '2', '1']) {
+      expect(screen.getByText(number)).toBeInTheDocument()
+      for (const control of screen.queryAllByRole('button', { name: /^(Monster|Cannon): / })) {
+        expect(control).toBeDisabled()
+      }
+      await advance(1000)
+    }
+    expect(screen.getByText('GO!')).toBeInTheDocument()
+    await advance(1000)
+    expect(monsters()).toHaveLength(4)
+    expect(cannons()).toHaveLength(6)
+    expectHits(0)
+  })
+
+  it('credits no damage for a wrong match and keeps that monster available for correction', async () => {
+    const { onVictory } = await start()
+    const { monster, cannon } = match()
+    fireEvent.click(cannons().find(item => item !== cannon))
+    fireEvent.click(monster)
+    expectHits(0)
+    expect(onVictory).not.toHaveBeenCalled()
+    await advance(1200)
+    fireEvent.click(monster)
+    fireEvent.click(cannon)
+    expectHits(1)
+  })
+
+  it('fires once on drag, ignoring the synthetic click after release', async () => {
+    await start()
+    const { monster, cannon } = match()
+    const previous = document.elementFromPoint
+    try {
+      document.elementFromPoint = () => monster
+      const pointer = { pointerId: 7, isPrimary: true, button: 0, pointerType: 'touch' }
+      fireEvent.pointerDown(cannon, { ...pointer, clientX: 20, clientY: 400 })
+      fireEvent.pointerMove(cannon, { ...pointer, clientX: 95, clientY: 120 })
+      expect(monster).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.pointerUp(cannon, { ...pointer, clientX: 95, clientY: 120 })
+      fireEvent.click(cannon, { detail: 1 })
+      expectHits(1)
+      expect(cannons().every(item => item.getAttribute('aria-pressed') === 'false')).toBe(true)
+    } finally {
+      if (previous) document.elementFromPoint = previous
+      else delete document.elementFromPoint
+    }
+  })
+
+  it('moves a target both left and right on its approach and keeps a tap locked to it', async () => {
+    await start()
+    const { monster, cannon } = match()
+    const x = () => Number.parseFloat(monster.style.left)
+    const steps = []
+    for (let sample = 0; sample < 16; sample++) {
+      const before = x()
+      await advance(500)
+      steps.push(x() - before)
+    }
+    expect(Math.min(...steps)).toBeLessThan(0)
+    expect(Math.max(...steps)).toBeGreaterThan(0)
+    fireEvent.click(monster)
+    await advance(500)
+    expect(monster).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(cannon)
+    expectHits(1)
+  })
+
+  it('stops movement but still accepts hits in practice after five breaches', async () => {
+    await start()
+    await advance(32000)
+    await advance(1500)
+    expect(screen.getByText('Practice · No time limit')).toBeInTheDocument()
+    const { monster, cannon } = match()
+    const { left, top } = monster.style
+    await advance(1300)
+    expect([monster.style.left, monster.style.top]).toEqual([left, top])
+    fireEvent.click(cannon)
+    fireEvent.click(monster)
+    expectHits(1)
+  })
+
+  it('freezes the battlefield while paused and allows leaving without credit', async () => {
+    const { onVictory, onExit } = await start()
+    const target = monsters()[0]
+    const { left, top } = target.style
+    const initialTargets = monsters().map(item => item.getAttribute('aria-label'))
+    fireEvent.click(button('Pause'))
+    await advance(60000)
+    expect([target.style.left, target.style.top]).toEqual([left, top])
+    fireEvent.click(button('Resume'))
+    expect(monsters().map(item => item.getAttribute('aria-label'))).toEqual(initialTargets)
+    await advance(1200)
+    expect(target.style.left).not.toBe(left)
+    expect(target.style.top).not.toBe(top)
+    expectHits(0)
+    fireEvent.click(button('Pause'))
+    fireEvent.click(button('Leave battle'))
+    expect(onExit).toHaveBeenCalledOnce()
+    expect(onVictory).not.toHaveBeenCalled()
+  })
+
+  it('waits for the player to resume after switching away from the tab', async () => {
+    await start()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    await advance(20000)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    fireEvent.click(button('Resume'))
+    expectHits(0)
+    expect(monsters()).toHaveLength(4)
+  })
+
+  it('accepts rapid taps in either order and awards victory once after all ten words in all three waves', async () => {
+    const { onVictory, onExit } = await start()
+    for (let wave = 1; wave <= 3; wave++) {
+      const seen = new Set()
+      for (let hit = 0; hit < 10; hit++) {
+        expect(onVictory).not.toHaveBeenCalled()
+        expectHits((wave - 1) * 10 + hit)
+        if (wave === 3 && hit === 4) expect(monsters()).toHaveLength(6)
+        const { monster, cannon, word } = match(wave)
+        seen.add(word.id)
+        fireEvent.click(hit % 2 ? monster : cannon)
+        fireEvent.click(hit % 2 ? cannon : monster)
+      }
+      expect(seen.size).toBe(10)
+      await advance(2000)
+    }
+    expect(onVictory).toHaveBeenCalledOnce()
+    expect(onExit).not.toHaveBeenCalled()
+    fireEvent.click(button('Continue'))
+    expect(onExit).toHaveBeenCalledOnce()
+    expect(onVictory).toHaveBeenCalledOnce()
+  })
+})

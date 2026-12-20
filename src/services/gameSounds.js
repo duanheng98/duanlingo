@@ -41,6 +41,12 @@ export const updateSoundSettings = patch => {
 // Each note is [frequency in Hz, offset in ms, length in ms, optional end Hz].
 // The short attack and curved decay give the notes a soft, plucked quality.
 const cues = {
+  countdown: [[196, 0, 270, 98], [784, 0, 150], [1175, 14, 130]],
+  charge: [[262, 0, 250], [523, 0, 170], [784, 65, 200], [1047, 130, 320]],
+  load: [[1250, 0, 50, 550], [330, 25, 55]],
+  shot: [[290, 0, 135, 62], [1047, 0, 90, 392], [659, 135, 120], [988, 166, 115]],
+  warning: [[784, 0, 75], [784, 105, 75]],
+  breach: [[220, 0, 225, 65], [330, 40, 260, 82]],
   wrong: [[311, 0, 145, 196]],
   timeout: [[392, 0, 90], [262, 90, 140]],
   pop: [[440, 0, 55, 880]],
@@ -65,7 +71,7 @@ const correctCue = combo => {
 
 const notesFor = (name, combo) => {
   // Use one reward even when a streak milestone and a word finish coincide.
-  if (settings.combo && combo > 0 && combo % 5 === 0 && ['match', 'promoted', 'review'].includes(name)) {
+  if (settings.combo && combo > 0 && combo % 5 === 0 && ['match', 'promoted', 'review', 'shot'].includes(name)) {
     return correctCue(combo)
   }
   if (name === 'correct') return correctCue(combo)
