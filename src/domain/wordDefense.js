@@ -4,7 +4,7 @@ const WEAPON_COUNT = 6
 const WAVES = [
   { duration: 14000, lanes: [0, 1, 3, 4] },
   { duration: 12000, lanes: [0, 1, 2, 3, 4] },
-  { duration: 10000, lanes: [0, 1, 2, 3, 4] },
+  { duration: 11000, lanes: [0, 1, 2, 3, 4] },
 ]
 
 const shuffled = (words, random) => {

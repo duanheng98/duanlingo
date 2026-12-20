@@ -26,7 +26,7 @@ describe('Word Defense', () => {
       expect(state.wave).toBe(wave)
       expect(state.enemies.map(enemy => enemy.lane)).toEqual(wave === 1 ? [0, 1, 3, 4] : [0, 1, 2, 3, 4])
       const attackTimes = state.enemies.map(enemy => deadline(enemy) - state.time).sort((a, b) => a - b)
-      expect(attackTimes.slice(0, 2)).toEqual([[9500, 11000], [6000, 7500], [4000, 5500]][wave - 1])
+      expect(attackTimes.slice(0, 2)).toEqual([[9500, 11000], [6000, 7500], [5000, 6500]][wave - 1])
       expect(attackTimes.slice(1).every((time, index) => time - attackTimes[index] >= 1500)).toBe(true)
       for (const front of state.enemies.filter(enemy => enemy.lane >= 3)) {
         const rear = state.enemies.find(enemy => enemy.lane === front.lane - 3)
@@ -135,7 +135,7 @@ describe('Word Defense', () => {
       state = advanceBattle(state, 100)
       for (const enemy of state.enemies) {
         if (enemy.spawn > initial && !arrivals.includes(enemy.bornAt)) {
-          expect(enemy.duration).toBe(10000)
+          expect(enemy.duration).toBe(11000)
           expect(enemyProgress(enemy, enemy.bornAt)).toBe(0)
           arrivals.push(enemy.bornAt)
         }
