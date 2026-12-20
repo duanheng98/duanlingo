@@ -91,15 +91,14 @@ const wordSize = text => text.length > 23 ? 'wd-long' : text.length > 13 ? 'wd-m
 const Enemy = ({ enemy, style, battle, selected, correction, disabled, onPick }) => {
   const word = enemy.word
   const label = battle.wave === 1 ? word.german : word.english
-  const seconds = battle.hearts ? Math.ceil((enemy.bornAt + enemy.duration - battle.time) / 1000) : Infinity
-  const warning = seconds <= 3 ? ' wd-danger' : seconds <= 5 ? ' wd-warn' : ''
+  const remainingMs = battle.hearts ? enemy.bornAt + enemy.duration - battle.time : Infinity
+  const warning = remainingMs <= 3000 ? ' wd-danger' : remainingMs <= 5000 ? ' wd-warn' : ''
   return (
     <button type="button" aria-label={'Monster: ' + label} data-spawn={enemy.spawn}
       aria-pressed={selected} disabled={disabled} onClick={onPick} style={style}
       className={'wd-monster' + warning + (correction ? ' wd-hint' : '')}>
       <span className="wd-figure">
         <MonsterArt variant={battle.words.indexOf(word)} />
-        {seconds <= 5 && <b>{seconds}</b>}
         {selected && <Crosshair className="wd-lock" strokeWidth={1.6} />}
       </span>
       <span className={'wd-name ' + wordSize(label)}>{label}</span>

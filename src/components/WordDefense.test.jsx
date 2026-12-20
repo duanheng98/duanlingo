@@ -64,6 +64,19 @@ describe('Word Defense', () => {
     expectHits(0)
   })
 
+  it('warns about approaching monsters without displaying a countdown on them', async () => {
+    const sounds = vi.spyOn(sound, 'playGameSound')
+    await start()
+    await advance(5000)
+    const lead = monsters().find(monster => monster.classList.contains('wd-warn'))
+    expect(lead).toBeInTheDocument()
+    expect(within(lead).queryByText(/^[0-9]+$/)).not.toBeInTheDocument()
+    await advance(2000)
+    expect(lead).toHaveClass('wd-danger')
+    expect(within(lead).queryByText(/^[0-9]+$/)).not.toBeInTheDocument()
+    expect(sounds).toHaveBeenCalledWith('warning')
+  })
+
   it('credits no damage for a wrong match and keeps that monster available for correction', async () => {
     const cannonSound = vi.spyOn(sound, 'playCannonShot')
     const { onVictory } = await start()

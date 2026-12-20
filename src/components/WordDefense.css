@@ -48,10 +48,6 @@
   aspect-ratio: 60 / 54; animation: wd-hover 1.9s ease-in-out var(--hover-delay) infinite;
 }
 .wd-sprite { filter: drop-shadow(0 2px 0 #200e1580); }
-.wd-figure b {
-  position: absolute; top: 0; right: -9px; font-size: 12px; background: #ffcf65; color: #361316;
-  border: 2px solid var(--ink); border-radius: 50%; width: 23px; line-height: 19px;
-}
 .wd-name {
   position: relative; display: block; max-width: 100%; padding: 3px 5px; border: 2px solid var(--edge);
   border-radius: 7px 4px 8px 4px; background: #231923; color: #fff7e6; box-shadow: 0 2px #1d0d1499;
@@ -62,7 +58,6 @@
 .wd-health .wd-full { background: #ff5532; box-shadow: inset 0 1px #ffc067; }
 .wd-monster.wd-warn { --edge: #ffbc56; }
 .wd-monster.wd-danger { --edge: #ff613e; }
-.wd-danger .wd-figure b { color: white; background: #cf2415; }
 .wd-danger .wd-name { background: #6a1918; }
 .wd-danger .wd-figure { animation: wd-alert .48s ease-in-out infinite alternate; }
 .wd-monster[aria-pressed=true] .wd-name, .wd-monster.wd-hint .wd-name { background: var(--ice); color: var(--ink); border-color: var(--ink); box-shadow: 0 0 12px #80f5ff; }
