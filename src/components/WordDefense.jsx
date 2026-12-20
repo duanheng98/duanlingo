@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Castle, Crosshair, Flame, Heart, Pause, Play, Shield, Swords, Trophy } from 'lucide-react'
+import { Castle, ChevronDown, Crosshair, Flame, Heart, HeartCrack, Pause, Play, RotateCcw, Shield, Swords, Trophy } from 'lucide-react'
+import { MASTERY_LEVEL, reviewLevel } from '../domain/reviewSchedule.js'
 import {
-  advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, needsBattleClock, nextWave,
+  advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds,
 } from '../domain/wordDefense.js'
 import {
   getSoundSettings, playCannonShot, playGameSound, primeGameSounds, setDefenseMusic, stopGameSounds,
@@ -38,6 +39,7 @@ const Countdown = ({ onStart }) => {
       </div>
       <strong>Match a cannon to a monster.</strong>
       <span>Tap in either order or drag to fire.</span>
+      <span>Wrong match or breach? That word stays.</span>
     </div>
   )
 }
@@ -69,11 +71,10 @@ const Hud = memo(function Hud({ hearts, wave, hits, combo, paused, onPause }) {
 const positions = battle => {
   const columns = battle.wave === 1 ? 2 : 3
   const laneWidth = 100 / columns
-  const time = battle.frozenAt ?? battle.time
   // Keep the entire moving tap target inside its lane, even in the six-enemy finale.
   const sway = laneWidth * (columns === 2 ? 0.18 : 0.12)
   return battle.enemies.map(enemy => {
-    const progress = enemyProgress(enemy, time)
+    const progress = enemyProgress(enemy, battle.time)
     const top = 'calc((100% - var(--mob)) * ' + progress + ')'
     // Both axes depend on this spawn's clock, never its index among survivors.
     const cycles = 2.5 + (enemy.spawn % 3) * 0.25
@@ -91,7 +92,7 @@ const wordSize = text => text.length > 23 ? 'wd-long' : text.length > 13 ? 'wd-m
 const Enemy = ({ enemy, style, battle, selected, correction, disabled, onPick }) => {
   const word = enemy.word
   const label = battle.wave === 1 ? word.german : word.english
-  const remainingMs = battle.hearts ? enemy.bornAt + enemy.duration - battle.time : Infinity
+  const remainingMs = enemy.bornAt + enemy.duration - battle.time
   const warning = remainingMs <= 3000 ? ' wd-danger' : remainingMs <= 5000 ? ' wd-warn' : ''
   return (
     <button type="button" aria-label={'Monster: ' + label} data-spawn={enemy.spawn}
@@ -131,7 +132,106 @@ const center = (node, bounds) => {
 
 const bearing = (dx, dy) => Math.atan2(dx, -dy) * 180 / Math.PI
 
-export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExit }) => {
+const masteryCount = (battle, mode, passed) => mode === 'review'
+  ? battle.words.filter(word =>
+    passed.includes(word.id) && word.pendingDefense === 'review' && reviewLevel(word) + 1 === MASTERY_LEVEL
+  ).length : 0
+
+const SessionRecap = ({ mode, session }) => {
+  const { correctCount, total, bestCombo, perfect, completedWords, retainedWords, queue } = session
+  const label = mode === 'learning' ? 'Learning session' : 'Review session'
+  return (
+    <section className="wd-session" aria-label={label}>
+      <details onToggle={({ currentTarget }) => {
+        if (currentTarget.open) currentTarget.scrollIntoView?.({ block: 'nearest' })
+      }}>
+        <summary>
+          <span className="wd-session-title">{label}{perfect && ' · Perfect!'}</span>
+          <span>{correctCount}/{total} correct · Best combo ×{bestCombo}</span>
+          <ChevronDown size={20} aria-hidden="true" />
+        </summary>
+        {completedWords.length > 0 && (
+          <>
+            <h3>Exercises complete ({completedWords.length})</h3>
+            <ul>
+              {completedWords.map(word => (
+                <li key={word.id}>
+                  <span>{word.german}</span>
+                  {queue.some(item => item.id === word.id) && <small>Queued</small>}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {retainedWords.length > 0 && (
+          <>
+            <h3>Retained ({retainedWords.length})</h3>
+            <ul>{retainedWords.map(word => <li key={word.id}>{word.german}</li>)}</ul>
+          </>
+        )}
+      </details>
+    </section>
+  )
+}
+
+const Victory = ({ battle, mode }) => {
+  const passed = passedWordIds(battle)
+  const kept = battle.words.filter(word => battle.missedIds.includes(word.id))
+  const mastered = masteryCount(battle, mode, passed)
+  return (
+    <>
+      <div className="wd-emblem"><Trophy size={38} /></div>
+      <div className="wd-kicker">Word Defense · 3 waves cleared</div>
+      <h2>Victory!</h2>
+      <div className="wd-tally">
+        <strong>{passed.length} passed</strong>
+        <strong>{kept.length} kept</strong>
+      </div>
+      {mastered > 0 && <span className="wd-mastery">{mastered} newly mastered</span>}
+      {kept.length > 0 && (
+        <>
+          <div className="wd-kicker">Next battle</div>
+          <ul className="wd-kept" aria-label="Words kept for the next battle" tabIndex={0}>
+            {kept.map(word => <li key={word.id}>{word.german}</li>)}
+          </ul>
+        </>
+      )}
+      <p>Best combo ×{battle.bestCombo} · {battle.misses} {battle.misses === 1 ? 'miss' : 'misses'}</p>
+    </>
+  )
+}
+
+const BattleResult = ({ battle, mode, session, onRetry, onExit }) => {
+  const won = battle.phase === 'victory'
+  return (
+    <div className={'wd-curtain wd-result ' + (won ? 'wd-win' : 'wd-defeat') + (session ? ' wd-combined' : '')}
+      role="dialog" aria-label={won ? 'Battle won' : 'Battle lost'}>
+      <DefenseScene />
+      <div className="wd-report">
+        {won ? <Victory battle={battle} mode={mode} /> : (
+          <>
+            <div className="wd-emblem"><HeartCrack size={38} /></div>
+            <div className="wd-kicker">Wave {battle.wave} · {battle.hits} / 30 hits</div>
+            <h2>Game Over</h2>
+            <strong>All 10 words stay in your queue.</strong>
+            <p>Try the same words again from wave 1.</p>
+          </>
+        )}
+        {session && <SessionRecap mode={mode} session={session} />}
+      </div>
+      {won ? (
+        <button type="button" className="wd-primary" onClick={onExit}>Continue</button>
+      ) : (
+        <>
+          <button type="button" className="wd-primary" onClick={onRetry}><RotateCcw size={18} />Try again</button>
+          <button type="button" className="wd-secondary" onClick={onExit}>Leave battle</button>
+        </>
+      )}
+    </div>
+  )
+}
+
+export const WordDefense = ({ words, mode, session, targetLanguage = 'German', onVictory, onExit }) => {
   const [battle, renderBattle] = useState(() => createBattle(words))
   // React may batch several clock ticks and touch events into one render.
   // Advance from the last simulation result, never from an older frame.
@@ -151,12 +251,12 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
   const shotId = useRef(0)
   const suppressClick = useRef(false)
   const playing = started && !paused && battle.phase === 'playing'
-  const victory = battle.phase === 'victory'
+  const ended = battle.phase === 'victory' || battle.phase === 'defeat'
   const selectedEnemy = battle.enemies.find(enemy => enemy.spawn === selection?.spawn)
   const selectedWeapon = battle.weapons.findIndex(word => word.id === selection?.weapon)
   const start = useCallback(() => setStarted(true), [])
 
-  const musicWave = started && !paused && !victory ? battle.wave : 0
+  const musicWave = started && !paused && !ended ? battle.wave : 0
   useEffect(() => {
     setDefenseMusic(musicWave, battle.frenzy)
   }, [musicWave, battle.frenzy])
@@ -173,8 +273,19 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     stopGameSounds()
   }, [cancelAim])
 
+  const retry = () => {
+    primeGameSounds({ withMusic: true })
+    cancelAim()
+    suppressClick.current = false
+    select(null)
+    setNotice(null)
+    setShots([])
+    setStarted(false)
+    setBattle(createBattle(battle.words))
+  }
+
   const onHide = useEffectEvent(() => {
-    if (document.hidden && !victory) pause()
+    if (document.hidden && !ended) pause()
   })
   useEffect(() => {
     const hide = () => onHide()
@@ -215,9 +326,9 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
       const missed = previous.enemies.find(enemy => !next.enemies.some(item => item.spawn === enemy.spawn))
       if (missed) setNotice({ breach: true, text: missed.word.german + ' · ' + missed.word.english })
       if (selectedEnemy && !next.enemies.some(enemy => enemy.spawn === selectedEnemy.spawn)) select(null)
-      if (pointer.current && next.weapons[pointer.current.index]?.id !== pointer.current.wordId) cancelAim()
+      if (next.phase === 'defeat' || (pointer.current && next.weapons[pointer.current.index]?.id !== pointer.current.wordId)) cancelAim()
       playGameSound('breach')
-    } else if (previous.hearts && previous.enemies.some(enemy => {
+    } else if (previous.enemies.some(enemy => {
       const warning = enemy.bornAt + enemy.duration - 3000
       return previous.time < warning && next.time >= warning
     })) {
@@ -226,9 +337,8 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     setBattle(next)
   })
 
-  const moving = playing && needsBattleClock(battle)
   useEffect(() => {
-    if (!moving) return
+    if (!playing) return
     let previous = performance.now()
     const id = window.setInterval(() => {
       const now = performance.now()
@@ -236,7 +346,7 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
       previous = now
     }, 1000 / 30)
     return () => window.clearInterval(id)
-  }, [moving])
+  }, [playing])
 
   const shoot = (index, enemy) => {
     if (!playing || !enemy || index < 0) return
@@ -265,8 +375,9 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     }
     setNotice(null)
     if (next.phase === 'victory') {
-      playGameSound(next.misses ? 'cleared' : 'perfect')
-      onVictory()
+      const passed = passedWordIds(next)
+      playGameSound(masteryCount(next, mode, passed) ? 'mastered' : next.misses ? 'cleared' : 'perfect')
+      onVictory(passed)
     } else if (next.phase === 'intermission') {
       playGameSound('promoted')
     } else if (getSoundSettings().combo && next.combo % 5 === 0) {
@@ -331,13 +442,13 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
 
   const shot = shots.at(-1)
   const hint = !battle.enemies.length && battle.waiting.length ? 'More monsters incoming!'
-    : !battle.hearts ? 'Practice · No time limit' : battle.frenzy ? 'Frenzy time!'
+    : battle.frenzy ? 'Frenzy time!'
     : selectedWeapon >= 0 ? 'Choose a monster' : selectedEnemy ? 'Choose a cannon' : 'Match a cannon to a monster'
 
   return (
     <section ref={root} aria-label="Word Defense" className={'wd-game' + (battle.frenzy ? ' wd-frenzy' : '') + (battle.combo >= 10 ? ' wd-gold' : '')}>
       <Hud hearts={battle.hearts} wave={battle.wave} hits={battle.hits} combo={battle.combo}
-        paused={!started || paused || victory} onPause={pause} />
+        paused={!started || paused || ended} onPause={pause} />
       <div className="wd-field">
         <BattlefieldArt />
         <div className="wd-lanes" style={{ '--monster-spacing': MONSTER_SPACING }}>
@@ -396,23 +507,16 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
         <div className="wd-curtain" role="dialog" aria-label="Battle paused">
           <div className="wd-emblem"><Castle size={30} /></div>
           <h2>Paused</h2>
-          <p>Leaving keeps all 10 words ready.<br />The battle will restart at wave 1.</p>
+          <p className="wd-rules">
+            A wrong match or a breach keeps that word in your queue, even if you hit it later.
+            <br />If you leave, all 10 restart at wave 1.
+          </p>
           <DefenseMusicControl compact />
           <button type="button" className="wd-primary" onClick={() => { primeGameSounds({ withMusic: true }); setPaused(false) }}><Play size={16} fill="currentColor" />Resume</button>
           <button type="button" className="wd-secondary" onClick={onExit}>Leave battle</button>
         </div>
       )}
-      {victory && (
-        <div className="wd-curtain wd-win" role="dialog" aria-label="Battle won">
-          <DefenseScene />
-          <div className="wd-emblem"><Trophy size={38} /></div>
-          <div className="wd-kicker">Word Defense · 3 waves cleared</div>
-          <h2>Victory!</h2>
-          <strong>10 words · 30 hits</strong>
-          <p>Best combo ×{battle.bestCombo} · {battle.misses} {battle.misses === 1 ? 'miss' : 'misses'}</p>
-          <button type="button" className="wd-primary" onClick={onExit}>Continue</button>
-        </div>
-      )}
+      {ended && <BattleResult battle={battle} mode={mode} session={session} onRetry={retry} onExit={onExit} />}
     </section>
   )
 }

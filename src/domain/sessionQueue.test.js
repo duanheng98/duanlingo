@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { STATUS } from './reviewSchedule.js'
-import { pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT } from './sessionQueue.js'
+import { isSessionCandidate, pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT } from './sessionQueue.js'
 
 const cards = (count, status = STATUS.NEW) => Array.from(
   { length: count }, (_, id) => ({ id, status }),
@@ -47,6 +47,18 @@ describe('selectSessionPool', () => {
   it('does not fill an empty review with cards from other stages', () => {
     expect(selectSessionPool(cards(5, STATUS.LEARNING), 'review')).toEqual([])
   })
+
+  it.each([['learning', STATUS.LEARNING], ['review', STATUS.DRIFTING]])(
+    'keeps a completed %s word out of new and ongoing sessions while it waits for defense',
+    (mode, status) => {
+      const pending = { id: 0, status, pendingDefense: mode }
+      const incomplete = { id: 1, status }
+      expect(isSessionCandidate(pending, mode)).toBe(false)
+      expect(isSessionCandidate(incomplete, mode)).toBe(true)
+      expect(selectSessionPool([pending, incomplete], mode)).toEqual([incomplete])
+      expect(pickSessionCard([pending], {}, [])).toBeNull()
+    },
+  )
 })
 
 describe('pickSessionCard', () => {

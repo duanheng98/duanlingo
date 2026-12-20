@@ -32,13 +32,29 @@ const hitTarget = (wave = 1, monsterFirst = true) => {
   return word
 }
 
-const start = async () => {
+const start = async (cards = words, mode = 'learning') => {
   vi.useFakeTimers()
   const onVictory = vi.fn()
   const onExit = vi.fn()
-  render(<WordDefense words={words} onVictory={onVictory} onExit={onExit} />)
+  render(<WordDefense words={cards} mode={mode} onVictory={onVictory} onExit={onExit} />)
   for (let second = 0; second < 4; second++) await advance(1000)
   return { onVictory, onExit }
+}
+
+const clearBattle = async (missFirstWave = false) => {
+  for (let wave = 1; wave <= 3; wave++) {
+    for (let i = 0; i < 10; i++) {
+      if (!screen.queryAllByLabelText(/^Monster: /).length) await advance(1250)
+      const { monster, cannon } = match(wave)
+      if (missFirstWave && wave === 1) {
+        fireEvent.click(cannons().find(item => item !== cannon))
+        fireEvent.click(monster)
+      }
+      fireEvent.click(cannon)
+      fireEvent.click(monster)
+    }
+    if (wave < 3) await advance(2000)
+  }
 }
 
 afterEach(() => {
@@ -186,23 +202,72 @@ describe('Word Defense', () => {
     expectHits(4)
   })
 
-  it('stops movement but still accepts hits in practice after five breaches', async () => {
-    await start()
-    await advance(32000)
-    await advance(1500)
-    expect(screen.getByText('Practice · No time limit')).toBeInTheDocument()
-    const { monster, cannon } = match()
-    const { left, top } = monster.style
-    await advance(1300)
-    expect([monster.style.left, monster.style.top]).toEqual([left, top])
-    const visible = monsters().length
-    fireEvent.click(cannon)
-    fireEvent.click(monster)
+  it('ends the battle at zero hearts and lets the player leave without credit', async () => {
+    const music = vi.spyOn(sound, 'setDefenseMusic')
+    const { onVictory, onExit } = await start()
+    hitTarget()
+    await advance(60000)
+    expect(screen.getByRole('dialog', { name: 'Battle lost' })).toHaveTextContent('All 10 words stay in your queue.')
+    expect(screen.getByLabelText('0 hearts left')).toBeInTheDocument()
+    expect(music).toHaveBeenLastCalledWith(0, false)
+    expect(button('Pause')).toBeDisabled()
+    expect(cannons().every(item => item.disabled)).toBe(true)
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    hidden.mockReturnValue(false)
+    await advance(60000)
+    expect(screen.queryByRole('dialog', { name: 'Battle paused' })).not.toBeInTheDocument()
     expectHits(1)
-    for (let i = 1; i < visible; i++) hitTarget()
-    await advance(1250)
-    expect(monsters()[0]).toBeEnabled()
-    expectHits(visible)
+    fireEvent.click(button('Leave battle'))
+    expect(onVictory).not.toHaveBeenCalled()
+    expect(onExit).toHaveBeenCalledOnce()
+  })
+
+  it('restarts the same ten words from the countdown with fresh hearts and no previous mistakes', async () => {
+    const { onVictory, onExit } = await start()
+    const { monster, cannon } = match()
+    fireEvent.click(cannons().find(item => item !== cannon))
+    fireEvent.click(monster)
+    hitTarget()
+    await advance(60000)
+    fireEvent.click(button('Try again'))
+    expect(screen.getByText('3')).toBeInTheDocument()
+    expect(screen.getByLabelText('5 hearts left')).toBeInTheDocument()
+    expectHits(0)
+    expect(onVictory).not.toHaveBeenCalled()
+    expect(onExit).not.toHaveBeenCalled()
+    await advance(4000)
+    await clearBattle()
+    expect(screen.getByText('10 passed')).toBeInTheDocument()
+    expect(screen.getByText('0 kept')).toBeInTheDocument()
+    expect(onVictory).toHaveBeenCalledExactlyOnceWith(words.map(word => word.id))
+  })
+
+  it('keeps only the missed target after a correction and counts mastery among clean passes', async () => {
+    const sounds = vi.spyOn(sound, 'playGameSound')
+    const cards = words.map(word => ({ ...word, pendingDefense: 'review', successStreak: 2 }))
+    const { onVictory } = await start(cards, 'review')
+    const { monster, cannon, word } = match()
+    fireEvent.click(cannons().find(item => item !== cannon))
+    fireEvent.click(monster)
+    expect(sounds).not.toHaveBeenCalledWith('mastered')
+    await clearBattle()
+    expect(sounds).toHaveBeenLastCalledWith('mastered')
+    expect(onVictory).toHaveBeenCalledExactlyOnceWith(cards.filter(item => item.id !== word.id).map(item => item.id))
+    const result = within(screen.getByRole('dialog', { name: 'Battle won' }))
+    expect(result.getByText('9 passed')).toBeInTheDocument()
+    expect(result.getByText('9 newly mastered')).toBeInTheDocument()
+    expect(result.getByText('1 kept')).toBeInTheDocument()
+    expect(result.getByRole('listitem')).toHaveTextContent(word.german)
+  })
+
+  it('can defend the wall but keep every word if none were answered cleanly', async () => {
+    const { onVictory } = await start()
+    await clearBattle(true)
+    expect(screen.getByText('0 passed')).toBeInTheDocument()
+    expect(screen.getByText('10 kept')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(10)
+    expect(onVictory).toHaveBeenCalledExactlyOnceWith([])
   })
 
   it('freezes the battlefield while paused and allows leaving without credit', async () => {
@@ -263,7 +328,7 @@ describe('Word Defense', () => {
       expect(seen.size).toBe(10)
       await advance(2000)
     }
-    expect(onVictory).toHaveBeenCalledOnce()
+    expect(onVictory).toHaveBeenCalledExactlyOnceWith(words.map(word => word.id))
     expect(cannonSound).toHaveBeenCalledTimes(30)
     expect(cannonSound).toHaveBeenLastCalledWith(true, 30)
     expect(music).toHaveBeenCalledWith(3, true)

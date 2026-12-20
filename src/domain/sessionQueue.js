@@ -30,19 +30,21 @@ const draw = (cards, count, random) => {
   return result
 }
 
+export const isSessionCandidate = (card, mode) => {
+  if (card.isDeleted || card.pendingDefense) return false
+  if (mode === 'learning') return card.status === STATUS.LEARNING || card.status === STATUS.NEW
+  return mode === 'review' && card.status === STATUS.DRIFTING
+}
+
 export const selectSessionPool = (vocabList, mode, random = Math.random) => {
   const limit = SESSION_SIZES[mode]
   const started = []
   const remaining = []
   for (const card of vocabList) {
-    if (card.isDeleted) continue
-    if (mode === 'learning') {
-      if (card.status === STATUS.LEARNING) started.push(card)
-      if (card.status === STATUS.NEW) remaining.push(card)
-    } else if (mode === 'review' && card.status === STATUS.DRIFTING) {
-      const bucket = hasReviewProgress(card) ? started : remaining
-      bucket.push(card)
-    }
+    if (!isSessionCandidate(card, mode)) continue
+    const inProgress = mode === 'learning' ? card.status === STATUS.LEARNING : hasReviewProgress(card)
+    if (inProgress) started.push(card)
+    else remaining.push(card)
   }
   const selected = draw(started, limit, random)
   return selected.concat(draw(remaining, limit - selected.length, random))
@@ -56,7 +58,7 @@ export const pickSessionCard = (pool, stats, recentIds, random = Math.random) =>
     const index = recentIds.lastIndexOf(card.id)
     return index === -1 ? Infinity : recentIds.length - index - 1
   }
-  const available = pool.filter(card => !card.isDeleted && appearances(card) < SESSION_APPEARANCE_LIMIT)
+  const available = pool.filter(card => !card.isDeleted && !card.pendingDefense && appearances(card) < SESSION_APPEARANCE_LIMIT)
   if (!available.length) return null
 
   // When the pool shrinks, use the longest possible gap instead of stalling.

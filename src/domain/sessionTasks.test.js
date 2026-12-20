@@ -69,7 +69,9 @@ describe('learning tasks', () => {
       if (turn < 8) expect(word.status).toBe(1)
     }
     expect(word.learningProgress).toEqual({ select: 3, reverseSelect: 2, listening: 3 })
-    expect(word).toMatchObject({ lastReviewed: 1234, status: 2, successStreak: 0, cumulativeFailures: 1 })
+    expect(word).toMatchObject({ pendingDefense: 'learning', status: 1, cumulativeFailures: 1 })
+    expect(word).not.toHaveProperty('lastReviewed')
+    expect(word).not.toHaveProperty('successStreak')
     expect(pickLearningTask(word)).toBeNull()
   })
 
@@ -83,7 +85,7 @@ describe('learning tasks', () => {
       word = { ...word, ...studyAnswerChanges(word, 'learning', task, true, 1234) }
     }
     expect(remaining.sort()).toEqual(['listening', 'reverseSelect', 'reverseSelect', 'select'])
-    expect(word.status).toBe(2)
+    expect(word).toMatchObject({ status: 1, pendingDefense: 'learning' })
     expect(word.learningProgress).toEqual({ select: 3, reverseSelect: 2, listening: 3, sentence: 1, spelling: 1 })
   })
 
@@ -95,5 +97,17 @@ describe('learning tasks', () => {
     for (const status of [2, 3, 4]) {
       expect(studyAnswerChanges({ ...word, status }, 'learning', 'select', true, 1234)).toBeNull()
     }
+  })
+})
+
+describe('pending Word Defense', () => {
+  it.each([
+    ['learning', 1, 'select'],
+    ['review', 3, 'spelling'],
+  ])('ignores stale %s answers while waiting for battle', (mode, status, task) => {
+    const word = { status, pendingDefense: mode }
+    expect(studyAnswerChanges(word, mode, task, true, 1234)).toBeNull()
+    expect(studyAnswerChanges(word, mode, task, false, 1234)).toBeNull()
+    if (mode === 'learning') expect(pickLearningTask(word)).toBeNull()
   })
 })

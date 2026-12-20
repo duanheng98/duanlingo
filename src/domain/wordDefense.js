@@ -89,7 +89,6 @@ const startWave = (state, random) => {
   }
   return {
     ...state, wave, phase: 'playing', queue, enemies, spawn, waiting: [], openAt: [], frenzy: false,
-    frozenAt: state.hearts ? null : state.time,
     weapons: reload({ ...state, wave, weapons: [] }, enemies, random),
   }
 }
@@ -101,14 +100,25 @@ export const createBattle = (words, random = Math.random) => {
   }
   return startWave({
     words: [...words], wave: 0, hearts: 5, combo: 0, bestCombo: 0, hits: 0, misses: 0,
-    time: 0, spawn: 0, weapons: [], recent: [],
+    time: 0, spawn: 0, weapons: [], recent: [], missedIds: [],
   }, random)
 }
 
 export const nextWave = (state, random = Math.random) =>
   state.phase === 'intermission' ? startWave(state, random) : state
 
-const miss = state => ({ ...state, combo: 0, misses: state.misses + 1 })
+// A victory requires three hits per word. Only words with no wrong shots
+// or breaches in this attempt can advance, even after a successful retry.
+export const passedWordIds = state => state.phase === 'victory'
+  ? state.words.map(word => word.id).filter(id => !state.missedIds.includes(id))
+  : []
+
+const miss = (state, targetId) => ({
+  ...state,
+  combo: 0,
+  misses: state.misses + 1,
+  missedIds: state.missedIds.includes(targetId) ? state.missedIds : [...state.missedIds, targetId],
+})
 
 // Reserve the next word and its cannon on impact. The later entrance won't
 // change any cannon labels while the player is aiming at another monster.
@@ -139,7 +149,7 @@ export const fireAt = (state, weaponIndex, enemyId, random = Math.random) => {
   const enemy = state.enemies.find(item => item.id === enemyId)
   const weapon = state.weapons[weaponIndex]
   if (!enemy || !weapon) return state
-  if (!matches(state, enemy, weapon)) return miss(state)
+  if (!matches(state, enemy, weapon)) return miss(state, enemy.id)
 
   const combo = state.combo + 1
   const next = removeEnemy({
@@ -164,12 +174,11 @@ const nextEntry = state => {
     const group = state.enemies.filter(enemy => enemy.lane % 3 === column)
     if (group.length > 1) continue
     const [lead] = group
-    if (lead && !state.hearts && enemyProgress(lead, state.frozenAt) < MONSTER_SPACING) continue
     // A reinforcement is at least as fast as the lead. They are closest
     // when the lead reaches the wall, so reserve the gap at that instant.
-    const clearAt = lead && state.hearts ? deadline(lead) - duration * (1 - MONSTER_SPACING) : 0
+    const clearAt = lead ? deadline(lead) - duration * (1 - MONSTER_SPACING) : 0
     const time = Math.max(readyAt, state.openAt[column] ?? 0, clearAt)
-    const distance = lead ? enemyProgress(lead, state.frozenAt ?? time) : Infinity
+    const distance = lead ? enemyProgress(lead, time) : Infinity
     if (!best || time < best.time || (time === best.time && distance > best.distance)) {
       const lane = lead?.lane === column ? column + 3 : column
       best = { lane, time, distance }
@@ -177,10 +186,6 @@ const nextEntry = state => {
   }
   return best
 }
-
-// In practice a frozen target can block the only available entrance.
-// Wait for a hit instead of running the frame timer on an idle board.
-export const needsBattleClock = state => state.hearts > 0 || nextEntry(state) !== null
 
 const enter = (state, { lane, time }) => {
   const [{ word }, ...waiting] = state.waiting
@@ -197,20 +202,23 @@ export const advanceBattle = (state, elapsedMs, random = Math.random) => {
   if (state.phase !== 'playing' || !Number.isFinite(elapsedMs) || elapsedMs <= 0) return state
   const until = state.time + elapsedMs
   let next = state
-  // Resolve both kinds of events in time order, even during a slow frame or
-  // when the field is briefly empty. Practice freezes movement, not refills.
+  // Reinforcements can reach the wall before slower opening monsters.
+  // Process events by deadline even during slow frames and empty fields.
   while (true) {
     const entry = nextEntry(next)
-    if (!next.hearts && !entry) return next
-    const first = next.hearts && next.enemies.reduce((a, b) => !a || a.bornAt > b.bornAt ? b : a, null)
+    const first = next.enemies.reduce((a, b) => !a || deadline(a) > deadline(b) ? b : a, null)
     const breachAt = first ? deadline(first) : Infinity
     if (entry && entry.time < breachAt && entry.time <= until) {
       next = enter(next, entry)
     } else if (breachAt <= until) {
-      next = removeEnemy({
-        ...miss(next), time: breachAt, hearts: next.hearts - 1,
-        frozenAt: next.hearts === 1 ? breachAt : null,
-      }, first, random, true)
+      next = { ...miss(next, first.id), time: breachAt, hearts: next.hearts - 1 }
+      if (!next.hearts) {
+        return {
+          ...next, phase: 'defeat', frenzy: false, waiting: [],
+          enemies: next.enemies.filter(enemy => enemy !== first),
+        }
+      }
+      next = removeEnemy(next, first, random, true)
     } else {
       return { ...next, time: until }
     }

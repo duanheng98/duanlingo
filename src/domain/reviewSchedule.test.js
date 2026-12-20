@@ -4,10 +4,12 @@ import {
 } from './reviewSchedule.js'
 import { studyAnswerChanges } from './sessionTasks.js'
 import { normalizeVocabItem } from './vocabulary.js'
+import { defenseWords, finishDefenseBatch } from './defenseQueue.js'
 
 const DAY = 86_400_000
 const start = Date.UTC(2026, 0, 1)
 const scheduledWord = (level = 0) => normalizeVocabItem({
+  id: 0, german: 'das Haus', english: 'house',
   status: level >= 3 ? STATUS.MASTERED : STATUS.REVIEW,
   successStreak: level,
   lastReviewed: start,
@@ -35,11 +37,21 @@ describe('review scheduling', () => {
       expect(tasks[level < 3 ? 2 : 0]).toBe('spelling')
       variants.add([...tasks].sort().join(','))
       // Complete the review late. A due date never advances by itself.
-      const completedAt = expected + 2 * DAY
+      const answeredAt = expected + 2 * DAY
+      const previousReview = word.lastReviewed
       for (const task of tasks) {
         expect(pickReviewTask(word)).toBe(task)
-        word = { ...word, ...studyAnswerChanges(word, 'review', task, true, completedAt) }
+        word = { ...word, ...studyAnswerChanges(word, 'review', task, true, answeredAt) }
       }
+      expect(word).toMatchObject({
+        status: STATUS.DRIFTING, pendingDefense: 'review', successStreak: level, lastReviewed: previousReview,
+      })
+      expect(nextReviewTime(word)).toBe(Infinity)
+      const completedAt = answeredAt + 3 * DAY
+      const pending = [word]
+      expect(refreshSchedule(pending, completedAt).words).toBe(pending)
+      word = finishDefenseBatch({ words: pending, defense: { review: [0] } }, 'review', [0], completedAt).words[0]
+      expect(word).not.toHaveProperty('pendingDefense')
       expect(word).toMatchObject({
         status: level >= 2 ? STATUS.MASTERED : STATUS.REVIEW,
         successStreak: level + 1,
@@ -62,6 +74,7 @@ describe('review scheduling', () => {
     const excluded = [
       { ...scheduledWord(), isDeleted: true },
       { ...scheduledWord(), isNigate: true },
+      { ...scheduledWord(), pendingDefense: 'review' },
       { ...scheduledWord(), status: STATUS.LEARNING },
       { status: STATUS.DRIFTING, reviewProgress: { select: 1 }, lastInteraction: start },
     ]
@@ -78,19 +91,24 @@ describe('review scheduling', () => {
     const next = pickReviewTask(word)
     expect(['select', 'reverseSelect', 'listening']).toContain(next)
     const result = studyAnswerChanges(word, 'review', next, true, start)
-    expect(result).toMatchObject({ status: STATUS.REVIEW, successStreak: 1 })
+    expect(result).toMatchObject({ pendingDefense: 'review' })
+    expect(result).not.toHaveProperty('successStreak')
   })
 
-  it('finishes a legacy review that already satisfies all three requirements only once', () => {
+  it('queues a completed legacy review for defense without repeating tasks or promoting early', () => {
     const word = normalizeVocabItem({
+      id: 1, german: 'das Haus', english: 'house',
       status: STATUS.DRIFTING, lastInteraction: start,
       reviewProgress: { spelling: 1, sentence: 1, select: 1 },
     })
     const { words, nextDue } = refreshSchedule([word], start + DAY)
-    expect(words[0]).toMatchObject({ status: STATUS.REVIEW, successStreak: 1, lastReviewed: start })
-    expect(nextDue).toBe(start + 2 * DAY)
+    expect(words[0]).toMatchObject({ status: STATUS.DRIFTING, pendingDefense: 'review', successStreak: 0, lastReviewed: 0 })
+    expect(nextDue).toBe(Infinity)
+    expect(defenseWords({ words }, 'review')).toEqual(words)
     expect(refreshSchedule(words, start + DAY).words).toBe(words)
-    const [next] = refreshSchedule(words, nextDue).words
+    const result = finishDefenseBatch({ words }, 'review', [1], start + DAY)
+    expect(result.words[0]).toMatchObject({ status: STATUS.REVIEW, successStreak: 1, lastReviewed: start + DAY })
+    const [next] = refreshSchedule(result.words, start + 3 * DAY).words
     expect(getReviewPlan(next).sort()).not.toEqual(['select', 'sentence', 'spelling'])
   })
 

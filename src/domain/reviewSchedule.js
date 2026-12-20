@@ -52,9 +52,12 @@ export const getReviewPlan = word => {
   return level < MASTERY_LEVEL ? [...topics, 'spelling'] : ['spelling', ...topics]
 }
 
-export const pickReviewTask = (word, attempted = []) => getReviewPlan(word).find(
-  task => !attempted.includes(task) && !(word.reviewProgress?.[task] > 0),
-) ?? null
+export const pickReviewTask = (word, attempted = []) => {
+  if (word.pendingDefense) return null
+  return getReviewPlan(word).find(
+    task => !attempted.includes(task) && !(word.reviewProgress?.[task] > 0),
+  ) ?? null
+}
 
 // Continue after the actual pair, even if a legacy plan or a failure reset
 // made it differ from the default for this level.
@@ -68,7 +71,7 @@ export const completeReview = (word, now) => {
 }
 
 export const nextReviewTime = word => {
-  if (word.isDeleted || word.isNigate) return Infinity
+  if (word.isDeleted || word.isNigate || word.pendingDefense) return Infinity
   if (word.status !== STATUS.REVIEW && word.status !== STATUS.MASTERED) return Infinity
 
   const lastReview = Number(word.lastReviewed) || Number(word.lastInteraction) || 0
@@ -82,12 +85,14 @@ export const refreshSchedule = (words, now) => {
   let nextDue = Infinity
   let changed = false
   const result = words.map(word => {
+    if (word.pendingDefense) return word
     // A legacy review could contain two translations and one spelling,
-    // yet still be incomplete under the old five-answer rule.
-    if (word.status === STATUS.DRIFTING && !word.isDeleted && !word.reviewPlan?.length
+    // yet still be incomplete under the old five-answer rule. Let the player
+    // defend it without answering those exercises again.
+    if (word.status === STATUS.DRIFTING && !word.isDeleted
       && word.reviewProgress?.spelling > 0 && !pickReviewTask(word)) {
-      word = { ...word, ...completeReview(word, word.lastInteraction || now) }
       changed = true
+      return { ...word, reviewPlan: getReviewPlan(word), pendingDefense: 'review' }
     }
     const due = nextReviewTime(word)
     if (due > now) {

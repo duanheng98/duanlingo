@@ -34,11 +34,11 @@ import {
   normalizeDecks
 } from './domain/decks.js';
 import {
-  getTranslationTimeLimit, HELL_REQUIREMENTS, isStageComplete, pickHellTask, pickLearningTask, studyAnswerChanges
+  getTranslationTimeLimit, HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges
 } from './domain/sessionTasks.js';
-import { MASTERY_LEVEL, pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
+import { pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
 import {
-  HISTORY_LIMIT, pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT
+  HISTORY_LIMIT, isSessionCandidate, pickSessionCard, recentSessionIds, selectSessionPool, SESSION_APPEARANCE_LIMIT
 } from './domain/sessionQueue.js';
 import { isSpellingAnswerCorrect } from './domain/spelling.js';
 import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
@@ -506,11 +506,11 @@ const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
 };
 
 // --- CORE SESSION CONTROLLER ---
-const PromotionNotice = ({ word, mode, langCode }) => (
+const DefenseNotice = ({ word, langCode }) => (
   <div role="status" className="promotion-notice pointer-events-none flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 shadow-sm ring-1 ring-emerald-200">
     <CheckCircle aria-hidden="true" size={15} className="shrink-0" />
     <span className="truncate" lang={langCode}>{word.german}</span>
-    <span className="shrink-0">{mode === 'learning' ? '→ Review' : 'Reviewed'}</span>
+    <span className="shrink-0">→ Word Defense</span>
   </div>
 );
 
@@ -523,15 +523,17 @@ const studyFeedbackMs = (task, correct) => {
 
 // Capture the original ten on entry. A save, a new snapshot, or consuming
 // the queue on the final hit must not dismiss or reshuffle a running battle.
-const DefenseFinale = ({ queue, onVictory, onExit, targetLanguage, children }) => {
-  const [batch, setBatch] = useState(() => queue.slice(0, DEFENSE_BATCH_SIZE));
+const DefenseFinale = ({ queue, mode, session, onVictory, onExit, targetLanguage, children }) => {
+  const [batch] = useState(() => queue.slice(0, DEFENSE_BATCH_SIZE));
   if (batch.length < DEFENSE_BATCH_SIZE) return children;
   return (
     <WordDefense
       words={batch}
+      mode={mode}
+      session={session}
       targetLanguage={targetLanguage}
-      onVictory={() => onVictory(batch.map(word => word.id))}
-      onExit={onExit || (() => setBatch([]))}
+      onVictory={onVictory}
+      onExit={onExit}
     />
   );
 };
@@ -550,11 +552,11 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [activePool, setActivePool] = useState([]);
   const [sessionStats, setSessionStats] = useState({});
   const [isFinished, setIsFinished] = useState(false);
-  const [promotedIds, setPromotedIds] = useState([]);
+  const [completedWords, setCompletedWords] = useState([]);
   const [retainedIds, setRetainedIds] = useState([]);
   const [failedIds, setFailedIds] = useState([]);
   const [showPreview, setShowPreview] = useState(false);
-  const [showPromotion, setShowPromotion] = useState(false);
+  const [showHellClear, setShowHellClear] = useState(false);
   const [feedbackState, setFeedbackState] = useState(null); 
   const [selectedOption, setSelectedOption] = useState(null); 
   const [activeTask, setActiveTask] = useState(null);
@@ -656,19 +658,19 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
       return changes;
     }, mode);
 
-    const promoted = updatedCard && isCorrect && (
-      mode === 'hell' ? !updatedCard.isNigate : isStageComplete(updatedCard, mode)
+    const completed = updatedCard && isCorrect && (
+      mode === 'hell' ? !updatedCard.isNigate : updatedCard.pendingDefense === mode
     );
     const failed = mode === 'hell' && !isCorrect;
     // In Review each planned task gets one attempt per session, including misses.
-    const retained = !promoted && mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
+    const retained = !completed && mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
       || (mode === 'review' && updatedCard && !pickReviewTask(updatedCard, attempted)));
-    const nextPool = !updatedCard || promoted || failed || retained
+    const nextPool = !updatedCard || completed || failed || retained
       ? activePool.filter(card => card.id !== currentCard.id)
       : activePool.map(card => card.id === currentCard.id ? updatedCard : card);
 
     const advance = () => {
-      setShowPromotion(false);
+      setShowHellClear(false);
       setFeedbackState(null);
       setSelectedOption(null);
       processing.current = false;
@@ -676,11 +678,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
       pickNext(nextPool, updatedStats);
     };
 
-    const celebration = promoted && (mode === 'hell' ||
-      (updatedCard.status === STATUS.MASTERED && updatedCard.successStreak === MASTERY_LEVEL));
-    // A routine promotion replaces the answer chime instead of adding a second
-    // sound or delaying the next question. Major milestones have their own screen.
-    const sound = promoted && !celebration ? (mode === 'learning' ? 'promoted' : 'review') : undefined;
+    const sound = completed && mode !== 'hell' ? (mode === 'learning' ? 'promoted' : 'review') : undefined;
     answer({
       correct: isCorrect,
       counted: Boolean(updatedCard),
@@ -692,12 +690,12 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
       text: activeTask === 'listening' ? undefined
         : activeTask === 'sentence' ? currentCard.example || currentCard.german : currentCard.german,
     }, () => {
-      if (promoted) {
-        setPromotedIds(previous => [...previous, updatedCard]);
-        if (celebration) {
-          playGameSound(mode === 'hell' ? 'cleared' : 'mastered');
+      if (completed) {
+        setCompletedWords(previous => [...previous, updatedCard]);
+        if (mode === 'hell') {
+          playGameSound('cleared');
           setCurrentCard(updatedCard);
-          setShowPromotion(true);
+          setShowHellClear(true);
           celebrationTimer.current = window.setTimeout(advance, 1200);
           return;
         }
@@ -711,7 +709,14 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
 
   if (isFinished) {
     return (
-      <DefenseFinale queue={queue} onVictory={onDefenseVictory} targetLanguage={targetLanguage}>
+      <DefenseFinale
+        queue={queue}
+        mode={mode}
+        session={{ correctCount, total, perfect, bestCombo, completedWords, retainedWords: retainedIds, queue }}
+        onVictory={onDefenseVictory}
+        onExit={onComplete}
+        targetLanguage={targetLanguage}
+      >
         <div className="flex h-full flex-col items-center overflow-y-auto bg-slate-50 p-5">
             <div className="question-enter my-auto w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-xl">
                 <div className="mx-auto mb-3 grid size-16 place-items-center rounded-2xl bg-amber-50 text-amber-500">
@@ -719,7 +724,10 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
                 </div>
                 <h2 className="text-2xl font-bold text-slate-800 mb-2">Session Complete!</h2>
                 {mode !== 'hell' && (
-                  <p className="mt-1 text-xs font-bold text-indigo-600">Word Defense · {Math.min(queue.length, DEFENSE_BATCH_SIZE)}/{DEFENSE_BATCH_SIZE} words</p>
+                  <div className="mt-2 text-xs">
+                    <p className="font-bold text-indigo-600">Word Defense · {Math.min(queue.length, DEFENSE_BATCH_SIZE)}/{DEFENSE_BATCH_SIZE} words</p>
+                    <p className="mt-1 text-slate-500">Win all 3 waves to advance each word you defend without a miss.</p>
+                  </div>
                 )}
                 {total > 0 && (
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm font-bold text-slate-600">
@@ -729,17 +737,17 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
                   </div>
                 )}
                 <div className="text-left mt-6 mb-6 max-h-60 overflow-y-auto w-full">
-                    {promotedIds.length > 0 && (
+                    {completedWords.length > 0 && (
                         <>
-                            <h3 className="text-xs font-bold text-green-600 uppercase tracking-wider mb-2">Promoted / Cleared ({promotedIds.length})</h3>
+                            <h3 className="text-xs font-bold text-green-600 uppercase tracking-wider mb-2">{mode === 'hell' ? 'NIGATE cleared' : 'Exercises complete'} ({completedWords.length})</h3>
                             <div className="space-y-2 mb-4">
-                                {promotedIds.map(w => (
+                                {completedWords.map(w => (
                                     <div key={w.id} className="flex items-center gap-2 text-sm bg-green-50 p-2 rounded border border-green-100 text-green-800">
-                                        <CheckCircle className="w-4 h-4"/> 
-                                        <div>
-                                            <span className="font-bold">{w.german}</span>
-                                            {w.status === STATUS.MASTERED && <span className="ml-2 text-[10px] bg-yellow-100 text-yellow-800 px-1 rounded border border-yellow-200">MASTERED</span>}
-                                        </div>
+                                        <CheckCircle className="w-4 h-4 shrink-0"/>
+                                        <span className="min-w-0 break-words font-bold">{w.german}</span>
+                                        {mode !== 'hell' && queue.some(item => item.id === w.id) && (
+                                          <span className="ml-auto shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">Queued</span>
+                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -782,16 +790,12 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   if (!currentCard) return <div className="p-10 text-center">Loading session...</div>;
   const remainingTurns = Math.max(0, SESSION_APPEARANCE_LIMIT - sessionStats[currentCard.id].appearances);
 
-  if (showPromotion) {
-      const isMasterPromotion = mode !== 'hell';
+  if (showHellClear) {
       return (
           <div className="question-enter flex h-full flex-col items-center justify-center bg-slate-100 p-6 text-center">
-              <Sparkles className={`w-24 h-24 mb-6 animate-spin-slow ${isMasterPromotion ? 'text-purple-500' : 'text-yellow-400'}`} />
-              <h1 className="text-4xl font-extrabold text-slate-800 mb-2">
-                  {isMasterPromotion ? 'MASTERED!' : 'NIGATE Cleared!'}
-              </h1>
+              <Sparkles className="w-24 h-24 mb-6 animate-spin-slow text-yellow-400" />
+              <h1 className="text-4xl font-extrabold text-slate-800 mb-2">NIGATE Cleared!</h1>
               <p lang={langCode} className="max-w-full break-words font-medium text-slate-500">{currentCard.german}</p>
-              {isMasterPromotion && <p className="text-sm text-purple-600 mt-2 font-bold uppercase tracking-widest">Long Term Memory Unlocked</p>}
           </div>
       );
   }
@@ -799,7 +803,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   if (showPreview) {
       return (
         <div className="relative flex h-full flex-col">
-          {notice && <div className="absolute inset-x-4 top-3 z-10 flex justify-center"><PromotionNotice word={notice} mode={mode} langCode={langCode} /></div>}
+          {notice && <div className="absolute inset-x-4 top-3 z-10 flex justify-center"><DefenseNotice word={notice} langCode={langCode} /></div>}
           <StudyCardPreview card={currentCard} onReady={handlePreviewDone} langCode={langCode} />
         </div>
       );
@@ -810,7 +814,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
        <div className="z-10 flex min-h-16 shrink-0 items-center gap-1 bg-white px-3 shadow-sm">
           <button type="button" aria-label="Exit session" onClick={onComplete} className="grid size-11 shrink-0 place-items-center text-slate-500 hover:text-slate-700"><XCircle className="size-6"/></button>
           <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-            {notice ? <PromotionNotice key={notice.id} word={notice} mode={mode} langCode={langCode} /> : (
+            {notice ? <DefenseNotice key={notice.id} word={notice} langCode={langCode} /> : (
               <>
                 {mode === 'hell' && <Flame className="size-5 text-red-500" />}
                 <span className="text-center text-xs font-bold uppercase tracking-wide text-slate-700 sm:text-sm">{mode === 'hell' ? 'Hell Training' : `${mode} Session`}</span>
@@ -1662,8 +1666,9 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
                                     </div>
                                     <div className="text-slate-500 mb-2">{item.english}</div>
                                     <div lang={langCode} className="text-xs text-slate-600 italic mb-2 break-words">"{item.example}"</div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded border ${getStatusColor(item.status)}`}>{STATUS_LABELS[item.status]}</span>
+                                        {item.pendingDefense && <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600"><Swords size={13} />Word Defense pending</span>}
                                     </div>
                                 </div>
                                 <div className="flex flex-col gap-2 absolute top-4 right-4">
@@ -1798,15 +1803,15 @@ const Dashboard = ({ vocabList, defenseQueues, onStartMode, onOpenVocab, user, c
                 </div>
               )}
               <div>
-              <button onClick={() => onStartMode('learning')} disabled={stats.new + stats.learning === 0} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
+              <button onClick={() => onStartMode('learning')} disabled={!vocabList.some(word => isSessionCandidate(word, 'learning'))} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
                   <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center"><BookOpen className="w-5 h-5 text-indigo-600" /></div>
-                  <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Learning Mode</h3><p className="text-slate-500 text-xs">Learn new words & promote</p></div>
+                  <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Learning Mode</h3><p className="text-slate-500 text-xs">Learn new words for Word Defense</p></div>
                   <ArrowRight className="text-slate-300 w-5 h-5" />
               </button>
               <DefenseMeter count={defenseQueues.learning.length} label="Learning" onStart={() => onStartMode('defense-learning')} />
               </div>
               <div>
-              <button onClick={() => onStartMode('review')} disabled={stats.drifting === 0} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
+              <button onClick={() => onStartMode('review')} disabled={!vocabList.some(word => isSessionCandidate(word, 'review'))} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
                   <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center"><RotateCcw className="w-5 h-5 text-orange-600" /></div>
                   <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Review Mode</h3><p className="text-slate-500 text-xs">Recover drifting words</p></div>
                   <ArrowRight className="text-slate-300 w-5 h-5" />
@@ -2112,12 +2117,13 @@ const patchDeckWord = (deck, id, getChanges, studyMode) => {
   const index = deck.words.findIndex(word => word.id === id);
   const word = deck.words[index];
   if (!word || word.isDeleted) return null;
+  if ((studyMode === 'learning' || studyMode === 'review') && !isSessionCandidate(word, studyMode)) return null;
   const changes = getChanges(word);
   if (!changes) return null;
   const updated = normalizeVocabItem({ ...word, ...changes });
   const words = [...deck.words];
   words[index] = updated;
-  const completed = changes.status === STATUS.REVIEW || changes.status === STATUS.MASTERED;
+  const completed = changes.pendingDefense && changes.pendingDefense === studyMode;
   const nextDeck = { ...deck, words };
   return {
     deck: completed ? collectDefenseWord(nextDeck, studyMode, id) : nextDeck,
@@ -2353,10 +2359,10 @@ const App = () => {
             if (!result) return; // The deck or word was deleted while this save waited.
             payload.decks[resolvedActiveId] = result.deck;
           } else if (options.defenseVictory) {
-            const { mode, ids } = options.defenseVictory;
+            const { mode, passedIds, wonAt } = options.defenseVictory;
             const latest = deferred.decks[resolvedActiveId];
             if (!latest) return;
-            payload.decks[resolvedActiveId] = finishDefenseBatch(latest, mode, ids);
+            payload.decks[resolvedActiveId] = finishDefenseBatch(latest, mode, passedIds, wonAt);
           }
           const decks = options.replaceAll ? { ...safeDecks } : { ...deferred.decks, ...payload.decks };
           for (const id of options.deletedDeckIds || []) delete decks[id];
@@ -2714,15 +2720,17 @@ const App = () => {
     return result.updated;
   };
 
-  const handleDefenseVictory = ids => {
-    if (!canMutateCloudData()) return;
+  const handleDefenseVictory = passedIds => {
+    if (!passedIds.length || !canMutateCloudData()) return;
     const previousDecks = decksRef.current;
     const deck = previousDecks[currentDeckId];
     if (!deck) return;
-    const updated = finishDefenseBatch(deck, defenseMode, ids);
+    const wonAt = Date.now();
+    const updated = finishDefenseBatch(deck, defenseMode, passedIds, wonAt);
+    if (updated === deck) return;
     applyDecksAndSave({ ...previousDecks, [currentDeckId]: updated }, currentDeckId, {
       changedDeckIds: [currentDeckId],
-      defenseVictory: { mode: defenseMode, ids },
+      defenseVictory: { mode: defenseMode, passedIds, wonAt },
     });
   };
 
@@ -3006,6 +3014,7 @@ const App = () => {
           {view.startsWith('defense-') && (
               <DefenseFinale
                   queue={defenseQueues[defenseMode]}
+                  mode={defenseMode}
                   targetLanguage={currentDeck.language}
                   onVictory={handleDefenseVictory}
                   onExit={() => setView('home')}

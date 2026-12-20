@@ -1,4 +1,4 @@
-import { completeReview, completeStage, getReviewPlan, pickReviewTask, STATUS } from './reviewSchedule.js'
+import { getReviewPlan, pickReviewTask, STATUS } from './reviewSchedule.js'
 
 export const HELL_REQUIREMENTS = Object.freeze({
   spelling: 3,
@@ -45,6 +45,7 @@ export const getTranslationTimeLimit = (word, mode, task) => {
 }
 
 export const pickLearningTask = (word, random = Math.random) => {
+  if (word.pendingDefense) return null
   const remaining = task => LEARNING_TARGETS[task] - safeProgress(word.learningProgress?.[task])
   const open = Object.keys(LEARNING_TARGETS).filter(task => remaining(task) > 0)
   if (open.length <= 1) return open[0] ?? null
@@ -63,6 +64,7 @@ export const isStageComplete = (word, mode) => mode === 'learning'
 // Return only the progress fields touched by this answer. Store the plan even
 // on a miss so a reload or a NIGATE streak reset cannot change the pending tasks.
 export const studyAnswerChanges = (word, mode, task, correct, now) => {
+  if (word.pendingDefense) return null
   const changes = { lastInteraction: now }
   if (mode === 'review') {
     // A second tab may already have answered this task or finished the review.
@@ -88,9 +90,7 @@ export const studyAnswerChanges = (word, mode, task, correct, now) => {
 
   const field = mode === 'learning' ? 'learningProgress' : 'reviewProgress'
   changes[field] = { ...word[field], [task]: safeProgress(word[field]?.[task]) + 1 }
-  const updated = { ...word, ...changes }
-  if (isStageComplete(updated, mode)) {
-    Object.assign(changes, mode === 'learning' ? completeStage(0, now) : completeReview(updated, now))
-  }
+  // Keep the current level and review timestamp until this word passes Word Defense.
+  if (isStageComplete({ ...word, ...changes }, mode)) changes.pendingDefense = mode
   return changes
 }

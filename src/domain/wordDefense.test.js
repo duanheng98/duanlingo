@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave } from './wordDefense.js'
+import { advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds } from './wordDefense.js'
 
 const words = Array.from({ length: 10 }, (_, i) => ({
   id: i % 2 ? String(i) : i,
@@ -12,6 +12,10 @@ const slot = (state, id) => state.weapons.findIndex(word => word.id === id)
 const hit = (state, enemy = state.enemies[0]) => fireAt(state, slot(state, enemy.id), enemy.id, inOrder)
 const deadline = enemy => enemy.bornAt + enemy.duration
 const withTarget = state => state.enemies.length ? state : advanceBattle(state, 1200, inOrder)
+const playTo = (state, hits) => {
+  for (let i = state.hits; i < hits; i++) state = hit(withTarget(nextWave(state, inOrder)))
+  return state
+}
 
 describe('Word Defense', () => {
   it('requires a full batch of distinct cards', () => {
@@ -63,6 +67,7 @@ describe('Word Defense', () => {
     }
     expect(seen.size).toBe(30)
     expect(state).toMatchObject({ phase: 'victory', hearts: 5, hits: 30, misses: 0, bestCombo: 30 })
+    expect(passedWordIds(state)).toEqual(words.map(word => word.id))
   })
 
   it.each([[0, 800], [0.5, 1000], [0.999, 1200]])('delays a reinforcement until it can start a full approach (%s)', (roll, delay) => {
@@ -161,8 +166,47 @@ describe('Word Defense', () => {
     expect(fireAt(state, 6, target.id)).toBe(state)
     expect(fireAt(state, 0, initial.enemies[0].id)).toBe(state)
     const wrong = fireAt(state, slot(state, other.id), target.id)
-    expect(wrong).toEqual({ ...state, combo: 0, misses: 1 })
+    expect(wrong).toEqual({ ...state, combo: 0, misses: 1, missedIds: [target.id] })
     expect(hit(wrong)).toMatchObject({ hits: 2, combo: 1, bestCombo: 1, hearts: 5 })
+  })
+
+  it('counts repeated misses against only the target and withholds all credit until victory', () => {
+    const batch = words.map(word => word.id === '1' ? { ...word, id: '0' } : word)
+    const initial = createBattle(batch, inOrder)
+    const wrongWeapon = slot(initial, '0')
+    const first = fireAt(initial, wrongWeapon, 0)
+    const again = fireAt(first, wrongWeapon, 0)
+    expect(initial.missedIds).toEqual([])
+    expect(again).toMatchObject({ hearts: 5, misses: 2, missedIds: [0] })
+    const waveEnd = playTo(again, 10)
+    expect(passedWordIds(waveEnd)).toEqual([])
+    const lastShot = playTo(waveEnd, 29)
+    expect(passedWordIds(lastShot)).toEqual([])
+    const won = playTo(lastShot, 30)
+    expect(won.phase).toBe('victory')
+    expect(passedWordIds(won)).toEqual(batch.slice(1).map(word => word.id))
+  })
+
+  it('keeps breached words and later-wave mistakes pending after all 30 hits', () => {
+    const breached = advanceBattle(start(), 9500, inOrder)
+    expect(breached.missedIds).toEqual(['3'])
+    const waveThree = nextWave(playTo(breached, 20), inOrder)
+    const [target, other] = waveThree.enemies.filter(enemy => enemy.id !== '3')
+    const wrong = fireAt(waveThree, slot(waveThree, other.id), target.id)
+    const won = playTo(wrong, 30)
+    expect(won).toMatchObject({ phase: 'victory', hearts: 4, hits: 30, misses: 2, missedIds: ['3', target.id] })
+    expect(passedWordIds(won)).toEqual(words.map(word => word.id).filter(id => id !== '3' && id !== target.id))
+  })
+
+  it('counts a faster reinforcement at its own deadline before an older monster in another column', () => {
+    const state = start()
+    const cleared = hit(hit(state), state.enemies[2])
+    const joined = advanceBattle(cleared, 1200, inOrder)
+    const reinforcement = joined.enemies.at(-1)
+    const before = advanceBattle(joined, deadline(reinforcement) - joined.time - 1, inOrder)
+    expect(before.missedIds).toEqual(['3'])
+    const breach = advanceBattle(before, 1, inOrder)
+    expect(breach.missedIds).toEqual(['3', reinforcement.id])
   })
 
   it('drops one heart exactly at the deadline and sends the escaped word to the back', () => {
@@ -199,22 +243,29 @@ describe('Word Defense', () => {
     expect(advanceBattle(breach, 1200).enemies.at(-1).word).toBe(deck[4])
   })
 
-  it('handles slow frames consistently and allows finishing in untimed practice after five breaches', () => {
+  it('ends immediately at the fifth breach, including during a slow frame, and resets on retry', () => {
     const state = hit(start())
     const slow = advanceBattle(state, 120000, inOrder)
     let fast = state
     for (let frame = 0; frame < 120; frame++) fast = advanceBattle(fast, 1000, inOrder)
     expect(slow).toEqual(fast)
-    expect(slow).toMatchObject({ hearts: 0, hits: 1, misses: 5 })
-    for (let i = 1; i < 30; i++) {
-      fast = nextWave(fast, inOrder)
-      const frozen = fast.frozenAt
-      fast = advanceBattle(fast, 30000)
-      expect(fast.frozenAt).toBe(frozen)
-      expect(advanceBattle(fast, 30000)).toBe(fast)
-      fast = hit(fast)
-    }
-    expect(fast).toMatchObject({ phase: 'victory', hearts: 0, hits: 30, misses: 5 })
+    expect(slow).toMatchObject({ phase: 'defeat', hearts: 0, hits: 1, misses: 5, waiting: [] })
+    expect(slow.missedIds).toHaveLength(5)
+    expect(passedWordIds(slow)).toEqual([])
+    expect(advanceBattle(slow, 30000)).toBe(slow)
+    expect(fireAt(slow, 0, words[0].id)).toBe(slow)
+    expect(nextWave(slow)).toBe(slow)
+    const retry = createBattle(slow.words, inOrder)
+    expect(retry).toMatchObject({ phase: 'playing', wave: 1, hearts: 5, hits: 0, misses: 0, missedIds: [] })
+    expect(passedWordIds(playTo(retry, 30))).toEqual(words.map(word => word.id))
+  })
+
+  it('awards no partial credit on defeat even if only one word remains in Frenzy', () => {
+    const state = playTo(start(), 29)
+    const lost = advanceBattle(state, 120000, inOrder)
+    expect(lost).toMatchObject({ phase: 'defeat', frenzy: false, hits: 29, hearts: 0, misses: 5 })
+    expect(lost.missedIds).toHaveLength(1)
+    expect(passedWordIds(lost)).toEqual([])
   })
 
   it('prefers distinct labels and accepts a valid alternate translation without moving another active answer', () => {
