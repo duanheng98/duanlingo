@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advanceBattle, createBattle, enemyProgress, fireAt, nextWave } from './wordDefense.js'
+import { advanceBattle, createBattle, enemyClearance, enemyProgress, fireAt, nextWave } from './wordDefense.js'
 
 const words = Array.from({ length: 10 }, (_, i) => ({
   id: i % 2 ? String(i) : i,
@@ -11,6 +11,7 @@ const start = () => createBattle(words, inOrder)
 const slot = (state, id) => state.weapons.findIndex(word => word.id === id)
 const hit = (state, enemy = state.enemies[0]) => fireAt(state, slot(state, enemy.id), enemy.id, inOrder)
 const deadline = enemy => enemy.bornAt + enemy.duration
+const withTarget = state => state.enemies.length ? state : advanceBattle(state, 1200, inOrder)
 
 describe('Word Defense', () => {
   it('requires a full batch of distinct cards', () => {
@@ -24,21 +25,24 @@ describe('Word Defense', () => {
     for (let wave = 1; wave <= 3; wave++) {
       expect(state.wave).toBe(wave)
       expect(state.enemies.map(enemy => enemy.lane)).toEqual(wave === 1 ? [0, 1, 3, 4] : [0, 1, 2, 3, 4])
-      expect(state.enemies.map(deadline).sort((a, b) => b - a)).toEqual(
+      expect(state.enemies.map(enemy => deadline(enemy) - state.time).sort((a, b) => b - a)).toEqual(
         state.enemies.map((_, i) => [14000, 12000, 10000][wave - 1] - i * 1500),
       )
       expect(state.enemies.every(enemy => !state.recent.includes(enemy.id))).toBe(true)
       const defeated = new Set()
       for (let i = 0; i < 10; i++) {
+        state = withTarget(state)
         expect(state.phase).toBe('playing')
         expect(state.frenzy).toBe(wave === 3 && i >= 4)
         const capacity = state.frenzy ? 6 : wave === 1 ? 4 : 5
         const count = Math.min(capacity, 10 - i)
-        expect(state.enemies).toHaveLength(count)
-        expect(new Set(state.enemies.map(enemy => enemy.lane)).size).toBe(count)
+        const reserved = [...state.enemies, ...state.waiting]
+        expect(reserved).toHaveLength(count)
+        expect(new Set(reserved.map(item => item.word.id)).size).toBe(count)
+        expect(new Set(state.enemies.map(enemy => enemy.lane)).size).toBe(state.enemies.length)
         expect(new Set(state.weapons.map(word => word.id)).size).toBe(6)
-        expect(state.enemies.every(enemy => slot(state, enemy.id) >= 0)).toBe(true)
-        expect(state.enemies.every(enemy => deadline(enemy) >= 4000)).toBe(true)
+        expect(reserved.every(item => slot(state, item.word.id) >= 0)).toBe(true)
+        expect(state.enemies.every(enemy => deadline(enemy) - state.time >= 4000)).toBe(true)
         const [target, ...survivors] = state.enemies
         defeated.add(target.id)
         seen.add(target.spawn)
@@ -55,6 +59,77 @@ describe('Word Defense', () => {
     }
     expect(seen.size).toBe(30)
     expect(state).toMatchObject({ phase: 'victory', hearts: 5, hits: 30, misses: 0, bestCombo: 30 })
+  })
+
+  it.each([[0, 800], [0.5, 1000], [0.999, 1200]])('delays a reinforcement until it can start a full approach (%s)', (roll, delay) => {
+    const state = advanceBattle(start(), 3100)
+    const target = state.enemies[0]
+    const shot = fireAt(state, slot(state, target.id), target.id, () => roll)
+    const before = advanceBattle(shot, delay - 1)
+    expect(before.enemies).toEqual(shot.enemies)
+    expect(before.enemies).toHaveLength(3)
+    const after = advanceBattle(before, 1)
+    expect(after.weapons).toBe(shot.weapons)
+    expect(after.enemies.slice(0, -1)).toEqual(shot.enemies)
+    const fresh = after.enemies.at(-1)
+    expect(fresh).toMatchObject({ bornAt: after.time, duration: 14000, word: shot.waiting[0].word })
+    expect(enemyProgress(fresh, after.time)).toBe(0)
+    expect(enemyClearance(fresh, after.time)).toBe(0)
+  })
+
+  it('lets a follower move smoothly into the lead before another monster enters its column', () => {
+    const state = advanceBattle(start(), 2000)
+    const [follower, , front] = state.enemies
+    const shot = fireAt(state, slot(state, front.id), front.id, () => 0)
+    const lead = shot.enemies[0]
+    expect(lead).toMatchObject({ bornAt: follower.bornAt, lane: follower.lane, spawn: follower.spawn })
+    expect(enemyClearance(lead, shot.time)).toBe(enemyClearance(follower, state.time))
+    expect(enemyClearance(lead, shot.time + 600)).toBeCloseTo(0.5)
+    const before = advanceBattle(shot, 1199)
+    expect(before.enemies).toHaveLength(3)
+    const after = advanceBattle(before, 1)
+    expect(after.enemies).toHaveLength(4)
+    expect(enemyClearance(lead, after.time)).toBe(1)
+    expect(after.enemies.at(-1).bornAt).toBe(after.time)
+  })
+
+  it('prefers an empty column, but never uses an earlier hit to refill a just-cleared spot instantly', () => {
+    const state = start()
+    const [left, right, frontLeft] = state.enemies
+    const emptied = hit(hit(hit(state, right), left), frontLeft)
+    const entry = advanceBattle(emptied, 1200)
+    expect(entry.enemies.at(-1).lane % 3).toBe(0)
+    const later = hit(advanceBattle(hit(state, left), 1100), frontLeft)
+    expect(advanceBattle(later, 799).enemies).toHaveLength(2)
+    expect(advanceBattle(later, 800).enemies).toHaveLength(3)
+  })
+
+  it('staggers rapid hits and the sixth Frenzy monster, giving every new spawn a clear entrance', () => {
+    let state = start()
+    for (let i = 0; i < 24; i++) state = hit(withTarget(nextWave(state, inOrder)))
+    expect(state).toMatchObject({ wave: 3, frenzy: true, hits: 24 })
+    expect(state.enemies).toHaveLength(1)
+    expect(state.waiting).toHaveLength(5)
+    const initial = state.spawn
+    const arrivals = []
+    for (let i = 0; i < 35; i++) {
+      state = advanceBattle(state, 100)
+      for (const enemy of state.enemies) {
+        if (enemy.spawn > initial && !arrivals.includes(enemy.bornAt)) {
+          expect(enemy.duration).toBe(10000)
+          expect(enemyClearance(enemy, enemy.bornAt)).toBe(0)
+          arrivals.push(enemy.bornAt)
+        }
+        const front = state.enemies.find(other => other.lane % 3 === enemy.lane % 3 && other.bornAt < enemy.bornAt)
+        if (front) {
+          expect(enemyClearance(front, state.time)).toBe(1)
+          expect(enemyClearance(enemy, state.time)).toBe(0)
+        }
+      }
+    }
+    expect(state.enemies).toHaveLength(6)
+    expect(arrivals).toHaveLength(5)
+    expect(arrivals.slice(1).every((time, index) => time - arrivals[index] >= 180)).toBe(true)
   })
 
   it('leaves a missed target available, ignores stale input and never edits the previous battle', () => {
@@ -87,19 +162,22 @@ describe('Word Defense', () => {
 
   it('respawns a lone escaped word with a fresh identity and a full timer', () => {
     let state = start()
-    for (let i = 0; i < 9; i++) state = hit(state)
+    for (let i = 0; i < 9; i++) state = hit(withTarget(state))
+    state = withTarget(state)
     const [first] = state.enemies
-    const breach = advanceBattle(state, deadline(first), inOrder)
-    expect(breach.enemies[0].spawn).not.toBe(first.spawn)
-    expect(breach.enemies[0]).toMatchObject({ id: first.id, bornAt: breach.time })
-    expect(hit(breach)).toMatchObject({ phase: 'intermission', hearts: 4, hits: 10 })
+    const breach = advanceBattle(state, deadline(first) - state.time, inOrder)
+    expect(breach.enemies).toHaveLength(0)
+    const retry = withTarget(breach)
+    expect(retry.enemies[0].spawn).not.toBe(first.spawn)
+    expect(retry.enemies[0]).toMatchObject({ id: first.id, bornAt: retry.time })
+    expect(hit(retry)).toMatchObject({ phase: 'intermission', hearts: 4, hits: 10 })
   })
 
   it('lets a waiting word spawn before a retry even if it shares a visible answer', () => {
     const deck = words.map((word, i) => i < 4 ? word : { ...word, english: words[0].english })
     const breach = advanceBattle(createBattle(deck, inOrder), 9500, inOrder)
     expect(breach.queue.at(-1)).toBe(deck[3])
-    expect(breach.enemies.at(-1).word).toBe(deck[4])
+    expect(advanceBattle(breach, 1200).enemies.at(-1).word).toBe(deck[4])
   })
 
   it('handles slow frames consistently and allows finishing in untimed practice after five breaches', () => {
@@ -111,6 +189,9 @@ describe('Word Defense', () => {
     expect(slow).toMatchObject({ hearts: 0, hits: 1, misses: 5 })
     for (let i = 1; i < 30; i++) {
       fast = nextWave(fast, inOrder)
+      const frozen = fast.frozenAt
+      fast = advanceBattle(fast, 30000)
+      expect(fast.frozenAt).toBe(frozen)
       expect(advanceBattle(fast, 30000)).toBe(fast)
       fast = hit(fast)
     }
@@ -136,7 +217,10 @@ describe('Word Defense', () => {
   it('allows every identical visible answer or prompt, even if labels cannot be made unique', () => {
     const deck = words.map(word => ({ ...word, english: 'the same' }))
     let state = createBattle(deck, inOrder)
-    for (let i = 0; i < 10; i++) state = fireAt(state, 0, state.enemies[0].id, inOrder)
+    for (let i = 0; i < 10; i++) {
+      state = withTarget(state)
+      state = fireAt(state, 0, state.enemies[0].id, inOrder)
+    }
     state = nextWave(state, inOrder)
     const alternate = slot(state, state.enemies[1].id)
     expect(fireAt(state, alternate, state.enemies[0].id, inOrder)).toMatchObject({ hits: 11, misses: 0 })

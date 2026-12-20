@@ -43,9 +43,8 @@
 }
 .wd-figure {
   position: relative; display: block; width: auto; max-width: calc(100% - 10px); height: 63%; min-height: 31%;
-  aspect-ratio: 60 / 54; animation: wd-hover 1.9s ease-in-out infinite;
+  aspect-ratio: 60 / 54; animation: wd-hover 1.9s ease-in-out var(--hover-delay) infinite;
 }
-.wd-monster:nth-child(even) .wd-figure { animation-delay: -.8s; }
 .wd-sprite { filter: drop-shadow(0 2px 0 #200e1580); }
 .wd-figure b {
   position: absolute; top: 0; right: -9px; font-size: 12px; background: #ffcf65; color: #361316;

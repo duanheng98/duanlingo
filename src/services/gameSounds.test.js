@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const fakeAudio = (state = 'running') => {
   const parameter = () => ({
+    cancelScheduledValues: vi.fn(),
     setValueAtTime: vi.fn(),
     setTargetAtTime: vi.fn(),
     linearRampToValueAtTime: vi.fn(),
@@ -16,12 +17,18 @@ const fakeAudio = (state = 'running') => {
     close: vi.fn(() => { context.state = 'closed' }),
     resume: vi.fn(),
     createGain: vi.fn(() => ({ ...node(), gain: parameter() })),
+    createBuffer: vi.fn((channels, frames, rate) => {
+      const pcm = new Float32Array(frames)
+      return { duration: frames / rate, getChannelData: () => pcm }
+    }),
+    createBufferSource: vi.fn(() => ({ ...node(), playbackRate: parameter(), start: vi.fn(), stop: vi.fn() })),
     createOscillator: vi.fn(() => ({ ...node(), frequency: parameter(), start: vi.fn(), stop: vi.fn() })),
   }
   const AudioContext = vi.fn(function AudioContext() { return context })
   vi.stubGlobal('AudioContext', AudioContext)
   const voices = () => context.createOscillator.mock.results.map(result => result.value)
-  return { context, AudioContext, voices }
+  const sources = () => context.createBufferSource.mock.results.map(result => result.value)
+  return { context, AudioContext, voices, sources }
 }
 
 afterEach(() => {
@@ -35,7 +42,7 @@ describe('device sound preferences', () => {
   it('only publishes changes, validates partial updates and persists them across reloads', async () => {
     const sounds = await import('./gameSounds.js')
     const before = sounds.getSoundSettings()
-    expect(before).toEqual({ enabled: true, volume: 40, combo: true })
+    expect(before).toEqual({ enabled: true, volume: 40, combo: true, music: true, musicVolume: 30 })
     const notify = vi.fn()
     const unsubscribe = sounds.subscribeSoundSettings(notify)
     sounds.updateSoundSettings({ enabled: true, volume: NaN, combo: 'false' })
@@ -44,11 +51,21 @@ describe('device sound preferences', () => {
     sounds.updateSoundSettings({ combo: false, volume: 82.9 })
     expect(sounds.getSoundSettings().volume).toBe(83)
     unsubscribe()
-    sounds.updateSoundSettings({ volume: 200 })
+    sounds.updateSoundSettings({ volume: 200, music: false, musicVolume: 14.9 })
     expect(notify).toHaveBeenCalledOnce()
     vi.resetModules()
     const reloaded = await import('./gameSounds.js')
-    expect(reloaded.getSoundSettings()).toEqual({ enabled: true, volume: 100, combo: false })
+    expect(reloaded.getSoundSettings()).toEqual({ enabled: true, volume: 100, combo: false, music: false, musicVolume: 15 })
+  })
+
+  it('does not surprise a previously muted player with music', async () => {
+    window.localStorage.setItem('duanlingo.effects.v1', JSON.stringify({ enabled: false }))
+    const sounds = await import('./gameSounds.js')
+    const { AudioContext } = fakeAudio()
+    sounds.beginGameSounds({ withMusic: true })
+    sounds.setDefenseMusic(1)
+    expect(sounds.getSoundSettings().music).toBe(false)
+    expect(AudioContext).not.toHaveBeenCalled()
   })
 
   it('stays usable when storage is disabled', async () => {
@@ -61,6 +78,74 @@ describe('device sound preferences', () => {
 })
 
 describe('game sounds', () => {
+  it('layers a cannon hit under reward cues and music without restarting or silencing the loop', async () => {
+    const sounds = await import('./gameSounds.js')
+    const { context, sources } = fakeAudio()
+    sounds.beginGameSounds({ withMusic: true })
+    expect(sources()).toHaveLength(0)
+    sounds.setDefenseMusic(1)
+    const [theme, drums] = sources()
+    expect(theme.loop).toBe(true)
+    expect(drums.loop).toBe(true)
+    expect(theme.start.mock.calls).toEqual(drums.start.mock.calls)
+    expect(theme.buffer.duration).toBe(15)
+
+    expect(sounds.playCannonShot(true, 5)).toBe(true)
+    const blast = sources()[2]
+    expect(blast.loop).toBe(false)
+    expect(blast.playbackRate.value).toBeLessThan(1)
+    sounds.playGameSound('correct', 5)
+    sounds.playGameSound('load')
+    sounds.setDefenseMusic(2)
+    sounds.setDefenseMusic(3, true)
+    expect(sources()).toHaveLength(3)
+    expect(sources().every(source => !source.stop.mock.calls.length)).toBe(true)
+    const intensity = drums.connect.mock.calls[0][0].gain
+    expect(intensity.setTargetAtTime).toHaveBeenLastCalledWith(1, context.currentTime, expect.any(Number))
+    sounds.updateSoundSettings({ enabled: false })
+    expect(blast.stop).toHaveBeenCalledOnce()
+    expect(sounds.playCannonShot(false, 0)).toBe(false)
+    expect(theme.stop).not.toHaveBeenCalled()
+    sounds.updateSoundSettings({ music: false })
+    expect(theme.stop).toHaveBeenCalledOnce()
+    expect(drums.stop).toHaveBeenCalledOnce()
+  })
+
+  it('resumes at the saved beat, stops on exit and supports music without effects', async () => {
+    const sounds = await import('./gameSounds.js')
+    const { context, sources } = fakeAudio()
+    sounds.updateSoundSettings({ enabled: false })
+    sounds.beginGameSounds({ withMusic: true })
+    sounds.setDefenseMusic(2)
+    context.currentTime = 19.01
+    sounds.stopGameSounds()
+    expect(sources().every(source => source.stop.mock.calls.length === 1)).toBe(true)
+    context.currentTime = 27
+    sounds.setDefenseMusic(2)
+    expect(sources()).toHaveLength(4)
+    expect(sources()[2].start.mock.calls[0][1]).toBeCloseTo(3)
+    expect(sources()[2].buffer).toBe(sources()[0].buffer)
+    sounds.setDefenseMusic(0)
+    expect(sources()[2].stop).toHaveBeenCalledOnce()
+    expect(sources()[3].stop).toHaveBeenCalledOnce()
+    sounds.playGameSound('correct')
+    expect(sources()).toHaveLength(4)
+  })
+
+  it('cancels a late shot and pending music if the game stops before audio resumes', async () => {
+    const { context, sources } = fakeAudio('suspended')
+    const { promise, resolve } = Promise.withResolvers()
+    context.resume.mockReturnValue(promise)
+    const sounds = await import('./gameSounds.js')
+    sounds.setDefenseMusic(1)
+    const pending = sounds.playCannonShot(true, 1)
+    sounds.stopGameSounds()
+    context.state = 'running'
+    resolve()
+    await expect(pending).resolves.toBe(false)
+    expect(sources()).toHaveLength(0)
+  })
+
   it('does not delay pronunciation or allocate an audio context while muted or unsupported', async () => {
     const sounds = await import('./gameSounds.js')
     expect(sounds.playGameSound('correct')).toBe(false)

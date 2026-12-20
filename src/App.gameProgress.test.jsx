@@ -216,6 +216,7 @@ describe('game progress', () => {
         const prompt = wave === 1 ? 'german' : 'english'
         const answer = wave === 1 ? 'english' : 'german'
         for (let hit = 0; hit < 10; hit++) {
+          if (!screen.queryAllByLabelText(/^Monster: /).length) await advance(1250)
           const monster = screen.getAllByLabelText(/^Monster: /)[0]
           const word = words.find(item => monster.getAttribute('aria-label') === `Monster: ${item[prompt]}`)
           expect(batch).toContain(word.id)

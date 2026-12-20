@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WordDefense } from './WordDefense.jsx'
+import * as sound from '../services/gameSounds.js'
 
 const words = [
   ['das Brot', 'bread'], ['der Hund', 'dog'], ['die Katze', 'cat'], ['der Apfel', 'apple'],
@@ -22,6 +23,13 @@ const match = (wave = 1) => {
   const answer = wave === 1 ? 'english' : 'german'
   const word = words.find(item => monster.getAttribute('aria-label') === `Monster: ${item[prompt]}`)
   return { monster, word, cannon: button(`Cannon: ${word[answer]}`) }
+}
+
+const hitTarget = (wave = 1, monsterFirst = true) => {
+  const { monster, cannon, word } = match(wave)
+  fireEvent.click(monsterFirst ? monster : cannon)
+  fireEvent.click(monsterFirst ? cannon : monster)
+  return word
 }
 
 const start = async () => {
@@ -57,16 +65,19 @@ describe('Word Defense', () => {
   })
 
   it('credits no damage for a wrong match and keeps that monster available for correction', async () => {
+    const cannonSound = vi.spyOn(sound, 'playCannonShot')
     const { onVictory } = await start()
     const { monster, cannon } = match()
     fireEvent.click(cannons().find(item => item !== cannon))
     fireEvent.click(monster)
     expectHits(0)
+    expect(cannonSound).toHaveBeenCalledExactlyOnceWith(false, 0)
     expect(onVictory).not.toHaveBeenCalled()
     await advance(1200)
     fireEvent.click(monster)
     fireEvent.click(cannon)
     expectHits(1)
+    expect(cannonSound).toHaveBeenLastCalledWith(true, 1)
   })
 
   it('fires once on drag, ignoring the synthetic click after release', async () => {
@@ -108,6 +119,30 @@ describe('Word Defense', () => {
     expectHits(1)
   })
 
+  it('keeps survivors in place on impact and freezes pending reinforcements during pause', async () => {
+    await start()
+    await advance(700)
+    const survivors = monsters().slice(1).map(node => ({ node, left: node.style.left, top: node.style.top }))
+    hitTarget()
+    expect(monsters()).toHaveLength(3)
+    for (const { node, left, top } of survivors) {
+      expect(node).toBeInTheDocument()
+      expect([node.style.left, node.style.top]).toEqual([left, top])
+    }
+
+    // Clear the field before any replacement is due. Only active play counts toward the delay.
+    for (let i = 0; i < survivors.length; i++) hitTarget()
+    await advance(450)
+    fireEvent.click(button('Pause'))
+    await advance(60000)
+    fireEvent.click(button('Resume'))
+    await advance(300)
+    expect(screen.queryAllByLabelText(/^Monster: /)).toHaveLength(0)
+    await advance(550)
+    expect(monsters()[0]).toBeEnabled()
+    expectHits(4)
+  })
+
   it('stops movement but still accepts hits in practice after five breaches', async () => {
     await start()
     await advance(32000)
@@ -117,20 +152,30 @@ describe('Word Defense', () => {
     const { left, top } = monster.style
     await advance(1300)
     expect([monster.style.left, monster.style.top]).toEqual([left, top])
+    const visible = monsters().length
     fireEvent.click(cannon)
     fireEvent.click(monster)
     expectHits(1)
+    for (let i = 1; i < visible; i++) hitTarget()
+    await advance(1250)
+    expect(monsters()[0]).toBeEnabled()
+    expectHits(visible)
   })
 
   it('freezes the battlefield while paused and allows leaving without credit', async () => {
+    const music = vi.spyOn(sound, 'setDefenseMusic')
     const { onVictory, onExit } = await start()
+    expect(music).toHaveBeenLastCalledWith(1, false)
     const target = monsters()[0]
     const { left, top } = target.style
     const initialTargets = monsters().map(item => item.getAttribute('aria-label'))
     fireEvent.click(button('Pause'))
+    expect(music).toHaveBeenLastCalledWith(0, false)
+    expect(screen.getByRole('switch', { name: 'Battle music' })).toBeChecked()
     await advance(60000)
     expect([target.style.left, target.style.top]).toEqual([left, top])
     fireEvent.click(button('Resume'))
+    expect(music).toHaveBeenLastCalledWith(1, false)
     expect(monsters().map(item => item.getAttribute('aria-label'))).toEqual(initialTargets)
     await advance(1200)
     expect(target.style.left).not.toBe(left)
@@ -155,22 +200,31 @@ describe('Word Defense', () => {
   })
 
   it('accepts rapid taps in either order and awards victory once after all ten words in all three waves', async () => {
+    const cannonSound = vi.spyOn(sound, 'playCannonShot')
+    const music = vi.spyOn(sound, 'setDefenseMusic')
     const { onVictory, onExit } = await start()
     for (let wave = 1; wave <= 3; wave++) {
       const seen = new Set()
       for (let hit = 0; hit < 10; hit++) {
         expect(onVictory).not.toHaveBeenCalled()
         expectHits((wave - 1) * 10 + hit)
-        if (wave === 3 && hit === 4) expect(monsters()).toHaveLength(6)
-        const { monster, cannon, word } = match(wave)
-        seen.add(word.id)
-        fireEvent.click(hit % 2 ? monster : cannon)
-        fireEvent.click(hit % 2 ? cannon : monster)
+        if (wave === 3 && hit === 4) {
+          expect(screen.getByText('Frenzy time!')).toBeInTheDocument()
+          expect(monsters()).toHaveLength(1)
+          await advance(1250)
+          expect(monsters().length).toBeGreaterThan(1)
+        }
+        if (!screen.queryAllByLabelText(/^Monster: /).length) await advance(1250)
+        seen.add(hitTarget(wave, hit % 2 === 1).id)
       }
       expect(seen.size).toBe(10)
       await advance(2000)
     }
     expect(onVictory).toHaveBeenCalledOnce()
+    expect(cannonSound).toHaveBeenCalledTimes(30)
+    expect(cannonSound).toHaveBeenLastCalledWith(true, 30)
+    expect(music).toHaveBeenCalledWith(3, true)
+    expect(music).toHaveBeenLastCalledWith(0, false)
     expect(onExit).not.toHaveBeenCalled()
     fireEvent.click(button('Continue'))
     expect(onExit).toHaveBeenCalledOnce()

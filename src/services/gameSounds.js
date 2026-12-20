@@ -1,18 +1,30 @@
+import { createDefenseMixer } from './defenseAudio.js'
+
 // Effects have their own output. Neither pronunciation nor the missing-word
 // cue in Listening Cloze goes through this volume control.
 const STORAGE_KEY = 'duanlingo.effects.v1'
-const defaults = { enabled: true, volume: 40, combo: true }
+const defaults = { enabled: true, volume: 40, combo: true, music: true, musicVolume: 30 }
 const listeners = new Set()
+
+const percent = (value, fallback) => Number.isFinite(value)
+  ? Math.min(100, Math.max(0, Math.round(value))) : fallback
 
 const normalize = (value, previous = defaults) => Object.freeze({
   enabled: typeof value?.enabled === 'boolean' ? value.enabled : previous.enabled,
-  volume: Number.isFinite(value?.volume) ? Math.min(100, Math.max(0, Math.round(value.volume))) : previous.volume,
+  volume: percent(value?.volume, previous.volume),
   combo: typeof value?.combo === 'boolean' ? value.combo : previous.combo,
+  music: typeof value?.music === 'boolean' ? value.music : previous.music,
+  musicVolume: percent(value?.musicVolume, previous.musicVolume),
 })
 
 const readSettings = () => {
   try {
-    return normalize(JSON.parse(window.localStorage.getItem(STORAGE_KEY)))
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY))
+    // Respect devices muted before music had its own control.
+    if (saved?.music == null && (saved?.enabled === false || saved?.volume === 0)) {
+      return normalize({ ...saved, music: false })
+    }
+    return normalize(saved)
   } catch {
     return normalize()
   }
@@ -29,7 +41,8 @@ export const updateSoundSettings = patch => {
   const next = normalize(patch, settings)
   if (Object.keys(next).every(key => settings[key] === next[key])) return
   settings = next
-  if (!settings.enabled || !settings.volume) stopGameSounds()
+  if (!settings.enabled || !settings.volume) stopEffects()
+  syncMusic()
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
   } catch {
@@ -44,7 +57,8 @@ const cues = {
   countdown: [[196, 0, 270, 98], [784, 0, 150], [1175, 14, 130]],
   charge: [[262, 0, 250], [523, 0, 170], [784, 65, 200], [1047, 130, 320]],
   load: [[1250, 0, 50, 550], [330, 25, 55]],
-  shot: [[290, 0, 135, 62], [1047, 0, 90, 392], [659, 135, 120], [988, 166, 115]],
+  // Fallback for environments with oscillators but no audio buffers.
+  shot: [[230, 0, 270, 48], [390, 0, 150, 126], [185, 115, 180, 63]],
   warning: [[784, 0, 75], [784, 105, 75]],
   breach: [[220, 0, 225, 65], [330, 40, 260, 82]],
   wrong: [[311, 0, 145, 196]],
@@ -71,7 +85,7 @@ const correctCue = combo => {
 
 const notesFor = (name, combo) => {
   // Use one reward even when a streak milestone and a word finish coincide.
-  if (settings.combo && combo > 0 && combo % 5 === 0 && ['match', 'promoted', 'review', 'shot'].includes(name)) {
+  if (settings.combo && combo > 0 && combo % 5 === 0 && ['match', 'promoted', 'review'].includes(name)) {
     return correctCue(combo)
   }
   if (name === 'correct') return correctCue(combo)
@@ -87,9 +101,35 @@ let context
 let resuming
 let activeCue
 let cueId = 0
+let shotId = 0
+let mixer
+let musicIntensity = null
+
+const syncMusic = () => {
+  if (musicIntensity == null || !settings.music || !settings.musicVolume || context?.state !== 'running') {
+    mixer?.pauseMusic()
+    return
+  }
+  if (!context.createBufferSource) return
+  try {
+    mixer ??= createDefenseMixer(context)
+    mixer.setMusic(settings.musicVolume / 100, musicIntensity)
+  } catch {
+    // Music is optional. A failed layer must never leave a partial loop running.
+    mixer?.pauseMusic()
+  }
+}
+
+export const setDefenseMusic = (wave, frenzy = false) => {
+  musicIntensity = wave ? (frenzy ? 1 : [0, 0.45, 0.78][wave - 1]) : null
+  if (wave && settings.music && settings.musicVolume) primeGameSounds()
+  syncMusic()
+}
 
 const releaseContext = () => {
-  stopGameSounds()
+  stopEffects()
+  mixer?.pauseMusic()
+  mixer = null
   const previous = context
   context = null
   resuming = null
@@ -104,25 +144,30 @@ const releaseContext = () => {
 
 // A game owns its effects context. In particular, do not carry a silent iOS
 // audio session from a previous game into a new one. Speech has its own player.
-export const beginGameSounds = () => {
+export const beginGameSounds = (options) => {
+  musicIntensity = null
   releaseContext()
-  primeGameSounds()
+  primeGameSounds(options)
 }
 
-export const primeGameSounds = () => {
-  if (!settings.enabled || !settings.volume) return
+export const primeGameSounds = ({ withMusic = false } = {}) => {
+  const musicWanted = settings.music && settings.musicVolume && (withMusic || musicIntensity != null)
+  if ((!settings.enabled || !settings.volume) && !musicWanted) return
   try {
     if (!context || context.state === 'closed') {
       const AudioContext = window.AudioContext ?? window.webkitAudioContext
       if (!AudioContext) return
       const audio = new AudioContext()
       context = audio
+      mixer = null
       resuming = null
       audio.addEventListener?.('statechange', () => {
-        if (context === audio && audio.state !== 'running' && activeCue) stopGameSounds()
+        if (context !== audio) return
+        if (audio.state !== 'running') stopEffects()
+        syncMusic()
       })
     }
-    if (context.state === 'running') return
+    if (context.state === 'running') return syncMusic()
     if (resuming) return resuming
 
     // resume() can resolve later than the tap, or never resolve at all.
@@ -131,6 +176,7 @@ export const primeGameSounds = () => {
     const attempt = audio.resume()
     if (audio.state === 'running') {
       Promise.resolve(attempt).catch(() => {})
+      syncMusic()
       return
     }
     resuming = new Promise(resolve => {
@@ -144,6 +190,7 @@ export const primeGameSounds = () => {
       if (context !== audio) return
       resuming = null
       if (audio.state !== 'running') releaseContext()
+      else syncMusic()
     })
     return resuming
   } catch {
@@ -152,7 +199,7 @@ export const primeGameSounds = () => {
   }
 }
 
-export const stopGameSounds = () => {
+const stopCue = () => {
   cueId += 1
   if (!activeCue) return
   const { output, voices } = activeCue
@@ -170,13 +217,49 @@ export const stopGameSounds = () => {
   }
 }
 
+const stopEffects = () => {
+  shotId += 1
+  mixer?.stopShot()
+  stopCue()
+}
+
+export const stopGameSounds = () => {
+  musicIntensity = null
+  mixer?.pauseMusic()
+  stopEffects()
+}
+
+// A cannon has its own output so even a combo, miss or victory cue on the
+// same tap preserves the pressure wave and the delayed impact.
+export const playCannonShot = (hit, combo) => {
+  const resume = primeGameSounds()
+  if (!settings.enabled || !settings.volume) return false
+  const id = ++shotId
+  const deadline = Date.now() + RESUME_BUDGET_MS
+  const fire = () => {
+    if (id !== shotId || context?.state !== 'running' || Date.now() > deadline) return false
+    try {
+      if (!context.createBufferSource) return playGameSound('shot')
+      mixer ??= createDefenseMixer(context)
+      mixer.fire(hit, settings.volume / 100, settings.combo && combo >= 5)
+      return true
+    } catch {
+      return playGameSound('shot')
+    }
+  }
+  return resume ? resume.then(fire) : fire()
+}
+
 // The common case is synchronous. Only a paused device needs a short wait.
 // Never start an old cue after another answer, a mute or a change of mode.
 export const playGameSound = (name, combo = 0) => {
-  if (!settings.enabled || !settings.volume) return false
+  if (!settings.enabled || !settings.volume) {
+    if (musicIntensity != null) primeGameSounds()
+    return false
+  }
   const notes = notesFor(name, combo)
   if (!notes.length) return false
-  stopGameSounds()
+  stopCue()
   const resume = primeGameSounds()
   if (context?.state === 'running') return scheduleSound(name, notes)
   if (!resume) return false
@@ -224,7 +307,7 @@ const scheduleSound = (name, notes) => {
     }
     return true
   } catch {
-    stopGameSounds()
+    stopCue()
     return false
   }
 }

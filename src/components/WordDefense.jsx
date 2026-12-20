@@ -1,9 +1,14 @@
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Castle, Crosshair, Flame, Heart, Pause, Play, Shield, Swords, Trophy } from 'lucide-react'
-import { advanceBattle, createBattle, enemyProgress, fireAt, nextWave } from '../domain/wordDefense.js'
-import { playGameSound, primeGameSounds, stopGameSounds } from '../services/gameSounds.js'
+import {
+  advanceBattle, createBattle, enemyClearance, enemyProgress, fireAt, needsBattleClock, nextWave,
+} from '../domain/wordDefense.js'
+import {
+  getSoundSettings, playCannonShot, playGameSound, primeGameSounds, setDefenseMusic, stopGameSounds,
+} from '../services/gameSounds.js'
 import { CannonArt, DefenseScene, MonsterArt } from './DefenseArt.jsx'
 import { BattlefieldArt } from './DefenseLandscape.jsx'
+import { DefenseMusicControl } from './DefenseMusicControl.jsx'
 import './WordDefense.css'
 
 const Countdown = ({ onStart }) => {
@@ -61,35 +66,25 @@ const Hud = memo(function Hud({ hearts, wave, hits, combo, paused, onPause }) {
   )
 })
 
-// Each column has at most two monsters. Reserve a full nameplate and sprite
-// between them even if a replacement spawns just behind another target.
 const positions = battle => {
   const columns = battle.wave === 1 ? 2 : 3
   const laneWidth = 100 / columns
+  const time = battle.frozenAt ?? battle.time
   // Keep the entire moving tap target inside its lane, even in the six-enemy finale.
   const sway = laneWidth * (columns === 2 ? 0.18 : 0.12)
-  const byColumn = Array.from({ length: columns }, () => [])
-  for (const enemy of battle.enemies) byColumn[enemy.lane % 3].push(enemy)
-  return byColumn.flatMap((group, column) => {
-    group.sort((a, b) => a.bornAt - b.bornAt)
-    // Both targets move even when their arrival times are very close.
-    // The lead monster can always reach the bottom, at exactly its deadline.
-    const gap = 'calc(var(--mob) + var(--lane-gap))'
-    const travel = 'calc(100% - var(--mob) - ' + gap + ')'
-    return group.map((enemy, index) => {
-      const progress = enemyProgress(enemy, battle.time)
-      const top = group.length === 1 ? 'calc((100% - var(--mob)) * ' + progress + ')'
-        : 'calc(' + (index === 0 ? gap : '0px') + ' + ' + travel + ' * ' + progress + ')'
-      // Stagger the paths by spawn and use the same clock as the approach.
-      // Shorter waves naturally make the turns quicker, and pausing freezes both axes.
-      const cycles = 2.5 + (enemy.spawn % 3) * 0.25
-      const drift = Math.sin(progress * cycles * 2 * Math.PI + enemy.spawn * 2.4)
-      const center = (column + 0.5) * laneWidth
-      return { enemy, style: {
-        top, left: center + drift * sway + '%', width: laneWidth - 2 * sway + '%',
-        '--lane-center': center + '%',
-      } }
-    })
+  const gap = 'calc(var(--mob) + var(--lane-gap))'
+  const travel = 'calc(100% - var(--mob) - ' + gap + ')'
+  return battle.enemies.map(enemy => {
+    const progress = enemyProgress(enemy, time)
+    const top = 'calc(' + gap + ' * ' + enemyClearance(enemy, time) + ' + ' + travel + ' * ' + progress + ')'
+    // Both axes depend on this spawn's clock, never its index among survivors.
+    const cycles = 2.5 + (enemy.spawn % 3) * 0.25
+    const drift = Math.sin(progress * cycles * 2 * Math.PI + enemy.spawn * 2.4)
+    const center = (enemy.lane % 3 + 0.5) * laneWidth
+    return { enemy, style: {
+      top, left: center + drift * sway + '%', width: laneWidth - 2 * sway + '%',
+      '--lane-center': center + '%', '--hover-delay': enemy.spawn % 2 ? '0s' : '-.8s',
+    } }
   })
 }
 
@@ -164,6 +159,11 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
   const selectedWeapon = battle.weapons.findIndex(word => word.id === selection?.weapon)
   const start = useCallback(() => setStarted(true), [])
 
+  const musicWave = started && !paused && !victory ? battle.wave : 0
+  useEffect(() => {
+    setDefenseMusic(musicWave, battle.frenzy)
+  }, [musicWave, battle.frenzy])
+
   const cancelAim = useCallback(() => {
     pointer.current = null
     setAim(null)
@@ -216,11 +216,11 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     if (next === previous) return
     if (next.hearts < previous.hearts) {
       const missed = previous.enemies.find(enemy => !next.enemies.some(item => item.spawn === enemy.spawn))
-      setNotice({ breach: true, text: missed.word.german + ' · ' + missed.word.english })
-      if (selectedEnemy === missed) select(null)
+      if (missed) setNotice({ breach: true, text: missed.word.german + ' · ' + missed.word.english })
+      if (selectedEnemy && !next.enemies.some(enemy => enemy.spawn === selectedEnemy.spawn)) select(null)
       if (pointer.current && next.weapons[pointer.current.index]?.id !== pointer.current.wordId) cancelAim()
       playGameSound('breach')
-    } else if (previous.enemies.some(enemy => {
+    } else if (previous.hearts && previous.enemies.some(enemy => {
       const warning = enemy.bornAt + enemy.duration - 3000
       return previous.time < warning && next.time >= warning
     })) {
@@ -229,7 +229,7 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     setBattle(next)
   })
 
-  const moving = playing && battle.hearts > 0
+  const moving = playing && needsBattleClock(battle)
   useEffect(() => {
     if (!moving) return
     let previous = performance.now()
@@ -260,6 +260,7 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
     setShots(previous => [...previous.slice(-5), shot])
     select(null)
     setBattle(next)
+    playCannonShot(correct, next.combo)
     if (!correct) {
       setNotice({ text: enemy.word.german + ' · ' + enemy.word.english, correction: enemy.id })
       playGameSound('wrong')
@@ -271,8 +272,8 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
       onVictory()
     } else if (next.phase === 'intermission') {
       playGameSound('promoted')
-    } else {
-      playGameSound('shot', next.combo)
+    } else if (getSoundSettings().combo && next.combo % 5 === 0) {
+      playGameSound('correct', next.combo)
     }
   }
 
@@ -332,7 +333,8 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
   }
 
   const shot = shots.at(-1)
-  const hint = !battle.hearts ? 'Practice · No time limit' : battle.frenzy ? 'Frenzy time!'
+  const hint = !battle.enemies.length && battle.waiting.length ? 'More monsters incoming!'
+    : !battle.hearts ? 'Practice · No time limit' : battle.frenzy ? 'Frenzy time!'
     : selectedWeapon >= 0 ? 'Choose a monster' : selectedEnemy ? 'Choose a cannon' : 'Match a cannon to a monster'
 
   return (
@@ -398,7 +400,8 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
           <div className="wd-emblem"><Castle size={30} /></div>
           <h2>Paused</h2>
           <p>Leaving keeps all 10 words ready.<br />The battle will restart at wave 1.</p>
-          <button type="button" className="wd-primary" onClick={() => { primeGameSounds(); setPaused(false) }}><Play size={16} fill="currentColor" />Resume</button>
+          <DefenseMusicControl compact />
+          <button type="button" className="wd-primary" onClick={() => { primeGameSounds({ withMusic: true }); setPaused(false) }}><Play size={16} fill="currentColor" />Resume</button>
           <button type="button" className="wd-secondary" onClick={onExit}>Leave battle</button>
         </div>
       )}

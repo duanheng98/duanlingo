@@ -1,5 +1,6 @@
 import { useRef, useSyncExternalStore } from 'react'
-import { Flame, Music2, Play, Volume2, VolumeX, X } from 'lucide-react'
+import { Flame, Play, Volume2, VolumeX, X } from 'lucide-react'
+import { DefenseMusicControl } from './DefenseMusicControl.jsx'
 import {
   getSoundSettings, playGameSound, primeGameSounds, stopGameSounds,
   subscribeSoundSettings, updateSoundSettings,
@@ -20,9 +21,9 @@ const Toggle = ({ label, checked, onChange, children }) => (
 
 export const SoundSettings = () => {
   const dialog = useRef(null)
-  const { enabled, volume, combo } = useSyncExternalStore(subscribeSoundSettings, getSoundSettings)
+  const { enabled, volume, combo, music, musicVolume } = useSyncExternalStore(subscribeSoundSettings, getSoundSettings)
   const muted = !enabled || volume === 0
-  const Speaker = muted ? VolumeX : Volume2
+  const Speaker = muted && (!music || !musicVolume) ? VolumeX : Volume2
 
   return (
     <>
@@ -39,7 +40,7 @@ export const SoundSettings = () => {
       <dialog
         ref={dialog} aria-labelledby="sound-heading"
         onClose={stopGameSounds}
-        className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl bg-white text-slate-800 shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm"
+        className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-3xl bg-white text-slate-800 shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm"
       >
         <div className="flex items-center justify-between border-b border-slate-100 py-3 pl-6 pr-3">
           <h2 id="sound-heading" className="text-xl font-extrabold tracking-tight">Sound settings</h2>
@@ -52,7 +53,7 @@ export const SoundSettings = () => {
             updateSoundSettings({ enabled: value })
             if (value) primeGameSounds()
           }}>
-            <Music2 size={19} aria-hidden="true" className="text-indigo-600" />
+            <Volume2 size={19} aria-hidden="true" className="text-indigo-600" />
           </Toggle>
           <div className={`my-2 rounded-2xl bg-slate-50 px-4 pt-3 pb-2 ${enabled ? '' : 'opacity-55'}`}>
             <div className="flex justify-between text-sm font-semibold text-slate-600">
@@ -66,6 +67,7 @@ export const SoundSettings = () => {
           <Toggle label="Combo effects" checked={combo} onChange={value => updateSoundSettings({ combo: value })}>
             <Flame size={19} aria-hidden="true" className="text-orange-500" />
           </Toggle>
+          <DefenseMusicControl />
           <p className="mt-2 text-sm leading-5 text-slate-500">Pronunciation and listening exercises always play, even with effects off.</p>
           <button type="button" disabled={muted} onClick={() => playGameSound('correct', 5)}
             className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-sm font-bold text-white hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-500">

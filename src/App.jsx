@@ -2988,7 +2988,9 @@ const App = () => {
                   defenseQueues={defenseQueues}
                   onStartMode={mode => {
                     if (['learning', 'review', 'hell'].includes(mode)) primeSpeech(currentSpeechCode);
-                    if (mode !== 'vocab') beginGameSounds();
+                    if (mode !== 'vocab') beginGameSounds({
+                      withMusic: mode === 'learning' || mode === 'review' || mode.startsWith('defense-'),
+                    });
                     setView(mode);
                   }}
                   onOpenVocab={handleOpenVocab}
