@@ -34,7 +34,7 @@ import {
   normalizeDecks
 } from './domain/decks.js';
 import {
-  HELL_REQUIREMENTS, isStageComplete, pickHellTask, pickLearningTask, studyAnswerChanges
+  getTranslationTimeLimit, HELL_REQUIREMENTS, isStageComplete, pickHellTask, pickLearningTask, studyAnswerChanges
 } from './domain/sessionTasks.js';
 import { MASTERY_LEVEL, pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
 import {
@@ -44,6 +44,7 @@ import { isSpellingAnswerCorrect } from './domain/spelling.js';
 import { mergeImportedVocabulary } from './domain/vocabularyCsv.js';
 import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
+import { TranslationGame } from './components/TranslationGame.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
@@ -446,52 +447,6 @@ const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
   );
 };
 
-const SelectCardGame = ({ card, options, onAnswer, feedbackState, selectedOption }) => {
-  return (
-    <div className="flex flex-col items-center w-full question-enter">
-      <div className="text-sm uppercase text-blue-500 font-bold mb-2 tracking-wider">Select Translation</div>
-      <h2 className="text-3xl font-bold text-slate-800 mb-8">{card.english}</h2>
-      <div className="grid grid-cols-1 gap-3 w-full max-w-md">
-        {options.map(opt => {
-           let btnClass = "bg-white border-2 border-slate-100 hover:border-blue-400 hover:bg-blue-50";
-           if (feedbackState) {
-               if (opt.id === card.id) btnClass = `bg-green-100 border-2 border-green-500 text-green-800 ${feedbackState === 'correct' ? 'answer-correct' : ''}`;
-               else if (opt.id === selectedOption) btnClass = "answer-wrong bg-red-100 border-2 border-red-500 text-red-800";
-               else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
-           }
-           return (
-             <button key={opt.id} disabled={Boolean(feedbackState)} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>{opt.german}</button>
-           );
-        })}
-      </div>
-    </div>
-  );
-};
-
-const ReverseSelectGame = ({ card, options, onAnswer, feedbackState, selectedOption, targetLanguage }) => {
-  return (
-    <div className="flex flex-col items-center w-full question-enter">
-      <div className="text-sm uppercase text-purple-500 font-bold mb-2 tracking-wider">{targetLanguage} to English</div>
-      <h2 className="text-4xl font-bold text-slate-800 mb-8">{card.german}</h2>
-      <div className="grid grid-cols-1 gap-3 w-full max-w-md">
-        {options.map(opt => {
-           let btnClass = "bg-white border-2 border-slate-100 hover:border-purple-400 hover:bg-purple-50";
-           if (feedbackState) {
-               if (opt.id === card.id) btnClass = `bg-green-100 border-2 border-green-500 text-green-800 ${feedbackState === 'correct' ? 'answer-correct' : ''}`;
-               else if (opt.id === selectedOption) btnClass = "answer-wrong bg-red-100 border-2 border-red-500 text-red-800";
-               else btnClass = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
-           }
-           return (
-             <button key={opt.id} disabled={Boolean(feedbackState)} onClick={() => !feedbackState && onAnswer(opt.id, opt.id === card.id)} className={`p-4 rounded-xl transition-all font-medium text-slate-700 text-lg ${btnClass}`}>
-                {opt.english}
-             </button>
-           );
-        })}
-      </div>
-    </div>
-  );
-};
-
 const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
   const [input, setInput] = useState('');
   const specialCharacters = getSpecialCharacters(targetLanguage);
@@ -588,6 +543,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [currentOptions, setCurrentOptions] = useState([]);
   const processing = useRef(false);
   const [currentCard, setCurrentCard] = useState(null);
+  const translationTimeLimit = currentCard && getTranslationTimeLimit(currentCard, mode, activeTask);
   
   // FIX: Track current index to force unique keys for duplicate vocab instances
   const [sessionStep, setSessionStep] = useState(0);
@@ -710,7 +666,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     answer({
       correct: isCorrect,
       counted: Boolean(updatedCard),
-      timeout: activeTask === 'listening' && optionId == null && !isCorrect,
+      timeout: (activeTask === 'listening' || translationTimeLimit != null) && optionId == null && !isCorrect,
       minMs: studyFeedbackMs(activeTask, isCorrect),
       sound,
       langCode,
@@ -847,7 +803,8 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
              <div className="h-full bg-indigo-500 transition-all duration-300" style={{ width: `${remainingTurns / SESSION_APPEARANCE_LIMIT * 100}%` }} />
            </div>
            <div role="status" aria-live="polite" className="sr-only">
-             {feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong' ? `Incorrect. The correct answer is ${currentCard.german}.` : ''}
+             {feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong'
+               ? `Incorrect. The correct answer is ${activeTask === 'reverseSelect' || activeTask === 'listening' ? currentCard.english : currentCard.german}.` : ''}
            </div>
          </>
        )}
@@ -861,8 +818,19 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
                    feedbackState={feedbackState} 
                />
            )}
-           {activeTask === 'select' && <SelectCardGame key={currentCard.id + 'sel' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} />}
-           {activeTask === 'reverseSelect' && <ReverseSelectGame key={currentCard.id + 'rev' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} targetLanguage={targetLanguage} />}
+           {(activeTask === 'select' || activeTask === 'reverseSelect') && (
+             <TranslationGame
+               key={sessionStep}
+               card={currentCard}
+               options={currentOptions}
+               reverse={activeTask === 'reverseSelect'}
+               targetLanguage={targetLanguage}
+               timeLimit={translationTimeLimit}
+               onAnswer={handleAnswer}
+               feedbackState={feedbackState}
+               selectedOption={selectedOption}
+             />
+           )}
            {activeTask === 'listening' && <ListeningGame key={currentCard.id + 'lis' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} langCode={langCode}/>}
            {/* FIX: Add sessionStep to key to force reset on re-render of same word */}
            {activeTask === 'spelling' && <SpellingGame key={currentCard.id + 'spe' + sessionStep} card={currentCard} onAnswer={handleAnswer} feedbackState={feedbackState} targetLanguage={targetLanguage}/>}

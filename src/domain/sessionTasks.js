@@ -36,7 +36,13 @@ export const pickHellTask = (progress = {}, random = Math.random) => {
   return random() < spellingShare ? 'spelling' : 'listening'
 }
 
-const LEARNING_TARGETS = { select: 2, reverseSelect: 1, listening: 2 }
+const LEARNING_TARGETS = { select: 3, reverseSelect: 2, listening: 3 }
+
+export const getTranslationTimeLimit = (word, mode, task) => {
+  if (mode !== 'learning' || (task !== 'select' && task !== 'reverseSelect')) return null
+  const completed = safeProgress(word.learningProgress?.[task])
+  return completed === LEARNING_TARGETS[task] - 1 ? 4 : null
+}
 
 export const pickLearningTask = (word, random = Math.random) => {
   const remaining = task => LEARNING_TARGETS[task] - safeProgress(word.learningProgress?.[task])
@@ -65,6 +71,7 @@ export const studyAnswerChanges = (word, mode, task, correct, now) => {
     if (!changes.reviewPlan.includes(task)) return null
   } else {
     if (word.status !== STATUS.NEW && word.status !== STATUS.LEARNING) return null
+    if (!Object.hasOwn(LEARNING_TARGETS, task)) return null
     if (safeProgress(word.learningProgress?.[task]) >= LEARNING_TARGETS[task]) return null
     changes.lastLearningTask = task
     if (word.status === STATUS.NEW) changes.status = STATUS.LEARNING
