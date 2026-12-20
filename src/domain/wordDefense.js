@@ -59,20 +59,13 @@ const reload = (state, targets, random) => {
 export const enemyProgress = (enemy, time) =>
   Math.max(0, Math.min(1, (time - enemy.bornAt) / enemy.duration))
 
-// The approach has two parts: the shared travel distance and one sprite's
-// clearance. A follower starts crossing that gap smoothly when the lead leaves.
-// Adding a reinforcement never changes the path of a monster already in play.
+// Fraction of the path reserved for a monster, its label and the gap below it.
+export const MONSTER_SPACING = 0.4
+const OPENING_STAGGER_MS = 1500
 const MIN_DELAY_MS = 800
 const MAX_DELAY_MS = 1200
 const ENTRY_GAP_MS = 180
 const deadline = enemy => enemy.bornAt + enemy.duration
-const clearAt = enemy => Math.min(enemy.frontAt + MAX_DELAY_MS, deadline(enemy))
-
-export const enemyClearance = (enemy, time) => {
-  if (enemy.frontAt == null || time <= enemy.frontAt) return 0
-  const p = Math.min(1, (time - enemy.frontAt) / (clearAt(enemy) - enemy.frontAt))
-  return p * p * (3 - 2 * p)
-}
 
 const startWave = (state, random) => {
   const queue = shuffled(state.words, random)
@@ -81,14 +74,18 @@ const startWave = (state, random) => {
   queue.sort((a, b) => recent(a) - recent(b))
   const wave = state.wave + 1
   const { lanes, duration } = WAVES[wave - 1]
+  // Keep the first attacks on schedule. Give the opening rows enough time
+  // to travel at one steady speed with a full target between their centers.
+  const frontIndex = lanes.indexOf(3)
+  const firstColumnTime = duration - frontIndex * OPENING_STAGGER_MS
+  const openingDuration = Math.max(duration, Math.ceil(firstColumnTime / (1 - MONSTER_SPACING)))
   const enemies = []
   let spawn = state.spawn
-  // Only the opening formation is staggered down the field.
-  for (const lane of lanes) {
+  for (const [index, lane] of lanes.entries()) {
     const word = takeWord(queue, enemies.map(enemy => enemy.word), wave)
-    const bornAt = state.time - enemies.length * 1500
-    const frontAt = lanes.includes(lane + 3) ? null : state.time - MAX_DELAY_MS
-    enemies.push({ id: word.id, word, lane, bornAt, duration, frontAt, spawn: ++spawn })
+    const headStart = index >= frontIndex ? openingDuration - duration : 0
+    const bornAt = state.time - index * OPENING_STAGGER_MS - headStart
+    enemies.push({ id: word.id, word, lane, bornAt, duration: openingDuration, spawn: ++spawn })
   }
   return {
     ...state, wave, phase: 'playing', queue, enemies, spawn, waiting: [], openAt: [], frenzy: false,
@@ -116,9 +113,7 @@ const miss = state => ({ ...state, combo: 0, misses: state.misses + 1 })
 // Reserve the next word and its cannon on impact. The later entrance won't
 // change any cannon labels while the player is aiming at another monster.
 const removeEnemy = (state, target, random, escaped = false) => {
-  const enemies = state.enemies.filter(enemy => enemy !== target).map(enemy =>
-    enemy.lane % 3 === target.lane % 3 && enemy.frontAt == null
-      ? { ...enemy, frontAt: state.time } : enemy)
+  const enemies = state.enemies.filter(enemy => enemy !== target)
   const waiting = [...state.waiting]
   const queue = [...state.queue]
   // An older pending reinforcement must not pop into a just-cleared column.
@@ -163,17 +158,21 @@ export const fireAt = (state, weaponIndex, enemyId, random = Math.random) => {
 const nextEntry = state => {
   if (!state.waiting.length) return null
   const readyAt = Math.max(state.time, state.waiting[0].readyAt)
+  const { duration } = WAVES[state.wave - 1]
   let best = null
   for (let column = 0; column < (state.wave === 1 ? 2 : 3); column++) {
     const group = state.enemies.filter(enemy => enemy.lane % 3 === column)
     if (group.length > 1) continue
     const [lead] = group
-    if (lead && !state.hearts && clearAt(lead) > state.frozenAt) continue
-    const time = Math.max(readyAt, state.openAt[column] ?? 0, lead ? clearAt(lead) : 0)
+    if (lead && !state.hearts && enemyProgress(lead, state.frozenAt) < MONSTER_SPACING) continue
+    // A reinforcement is at least as fast as the lead. They are closest
+    // when the lead reaches the wall, so reserve the gap at that instant.
+    const clearAt = lead && state.hearts ? deadline(lead) - duration * (1 - MONSTER_SPACING) : 0
+    const time = Math.max(readyAt, state.openAt[column] ?? 0, clearAt)
     const distance = lead ? enemyProgress(lead, state.frozenAt ?? time) : Infinity
     if (!best || time < best.time || (time === best.time && distance > best.distance)) {
       const lane = lead?.lane === column ? column + 3 : column
-      best = { lane, time, distance, frontAt: lead ? null : time }
+      best = { lane, time, distance }
     }
   }
   return best
@@ -183,14 +182,14 @@ const nextEntry = state => {
 // Wait for a hit instead of running the frame timer on an idle board.
 export const needsBattleClock = state => state.hearts > 0 || nextEntry(state) !== null
 
-const enter = (state, { lane, time, frontAt }) => {
+const enter = (state, { lane, time }) => {
   const [{ word }, ...waiting] = state.waiting
   if (waiting.length) {
     waiting[0] = { ...waiting[0], readyAt: Math.max(waiting[0].readyAt, time + ENTRY_GAP_MS) }
   }
   const spawn = state.spawn + 1
   const duration = WAVES[state.wave - 1].duration
-  const enemy = { id: word.id, word, lane, bornAt: time, duration, frontAt, spawn }
+  const enemy = { id: word.id, word, lane, bornAt: time, duration, spawn }
   return { ...state, time, waiting, spawn, enemies: [...state.enemies, enemy] }
 }
 

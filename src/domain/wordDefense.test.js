@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advanceBattle, createBattle, enemyClearance, enemyProgress, fireAt, nextWave } from './wordDefense.js'
+import { advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave } from './wordDefense.js'
 
 const words = Array.from({ length: 10 }, (_, i) => ({
   id: i % 2 ? String(i) : i,
@@ -25,9 +25,13 @@ describe('Word Defense', () => {
     for (let wave = 1; wave <= 3; wave++) {
       expect(state.wave).toBe(wave)
       expect(state.enemies.map(enemy => enemy.lane)).toEqual(wave === 1 ? [0, 1, 3, 4] : [0, 1, 2, 3, 4])
-      expect(state.enemies.map(enemy => deadline(enemy) - state.time).sort((a, b) => b - a)).toEqual(
-        state.enemies.map((_, i) => [14000, 12000, 10000][wave - 1] - i * 1500),
-      )
+      const attackTimes = state.enemies.map(enemy => deadline(enemy) - state.time).sort((a, b) => a - b)
+      expect(attackTimes.slice(0, 2)).toEqual([[9500, 11000], [6000, 7500], [4000, 5500]][wave - 1])
+      expect(attackTimes.slice(1).every((time, index) => time - attackTimes[index] >= 1500)).toBe(true)
+      for (const front of state.enemies.filter(enemy => enemy.lane >= 3)) {
+        const rear = state.enemies.find(enemy => enemy.lane === front.lane - 3)
+        expect(enemyProgress(front, state.time) - enemyProgress(rear, state.time)).toBeGreaterThanOrEqual(MONSTER_SPACING)
+      }
       expect(state.enemies.every(enemy => !state.recent.includes(enemy.id))).toBe(true)
       const defeated = new Set()
       for (let i = 0; i < 10; i++) {
@@ -74,23 +78,36 @@ describe('Word Defense', () => {
     const fresh = after.enemies.at(-1)
     expect(fresh).toMatchObject({ bornAt: after.time, duration: 14000, word: shot.waiting[0].word })
     expect(enemyProgress(fresh, after.time)).toBe(0)
-    expect(enemyClearance(fresh, after.time)).toBe(0)
   })
 
-  it('lets a follower move smoothly into the lead before another monster enters its column', () => {
+  it('keeps the follower moving at constant speed and holds the replacement until it fits', () => {
     const state = advanceBattle(start(), 2000)
-    const [follower, , front] = state.enemies
+    const [, follower, , front] = state.enemies
     const shot = fireAt(state, slot(state, front.id), front.id, () => 0)
-    const lead = shot.enemies[0]
-    expect(lead).toMatchObject({ bornAt: follower.bornAt, lane: follower.lane, spawn: follower.spawn })
-    expect(enemyClearance(lead, shot.time)).toBe(enemyClearance(follower, state.time))
-    expect(enemyClearance(lead, shot.time + 600)).toBeCloseTo(0.5)
-    const before = advanceBattle(shot, 1199)
+    const lead = shot.enemies[1]
+    expect(lead).toBe(follower)
+    const step = enemyProgress(follower, state.time) - enemyProgress(follower, state.time - 300)
+    for (let time = shot.time; time <= shot.time + 2400; time += 300) {
+      expect(enemyProgress(lead, time + 300) - enemyProgress(lead, time)).toBeCloseTo(step)
+    }
+    const entryTime = deadline(lead) - 14000 * (1 - MONSTER_SPACING)
+    const before = advanceBattle(shot, entryTime - shot.time - 1)
     expect(before.enemies).toHaveLength(3)
     const after = advanceBattle(before, 1)
     expect(after.enemies).toHaveLength(4)
-    expect(enemyClearance(lead, after.time)).toBe(1)
-    expect(after.enemies.at(-1).bornAt).toBe(after.time)
+    const fresh = after.enemies.at(-1)
+    expect(fresh.bornAt).toBe(after.time)
+    expect(enemyProgress(lead, after.time)).toBeGreaterThanOrEqual(MONSTER_SPACING)
+    expect(1 - enemyProgress(fresh, deadline(lead))).toBeCloseTo(MONSTER_SPACING)
+  })
+
+  it('does not retime the follower when its lead breaches the wall', () => {
+    const state = advanceBattle(start(), 9499)
+    const rear = state.enemies[1]
+    const breach = advanceBattle(state, 1)
+    expect(breach.hearts).toBe(4)
+    expect(breach.enemies[1]).toBe(rear)
+    expect(advanceBattle(breach, 1300).enemies[1]).toBe(rear)
   })
 
   it('prefers an empty column, but never uses an earlier hit to refill a just-cleared spot instantly', () => {
@@ -106,24 +123,26 @@ describe('Word Defense', () => {
 
   it('staggers rapid hits and the sixth Frenzy monster, giving every new spawn a clear entrance', () => {
     let state = start()
-    for (let i = 0; i < 24; i++) state = hit(withTarget(nextWave(state, inOrder)))
+    for (let i = 0; i < 20; i++) state = hit(withTarget(nextWave(state, inOrder)))
+    state = nextWave(state, inOrder)
+    for (let i = 0; i < 4; i++) state = hit(state, state.enemies.at(-1))
     expect(state).toMatchObject({ wave: 3, frenzy: true, hits: 24 })
     expect(state.enemies).toHaveLength(1)
     expect(state.waiting).toHaveLength(5)
     const initial = state.spawn
     const arrivals = []
-    for (let i = 0; i < 35; i++) {
+    for (let i = 0; i < 65; i++) {
       state = advanceBattle(state, 100)
       for (const enemy of state.enemies) {
         if (enemy.spawn > initial && !arrivals.includes(enemy.bornAt)) {
           expect(enemy.duration).toBe(10000)
-          expect(enemyClearance(enemy, enemy.bornAt)).toBe(0)
+          expect(enemyProgress(enemy, enemy.bornAt)).toBe(0)
           arrivals.push(enemy.bornAt)
         }
         const front = state.enemies.find(other => other.lane % 3 === enemy.lane % 3 && other.bornAt < enemy.bornAt)
         if (front) {
-          expect(enemyClearance(front, state.time)).toBe(1)
-          expect(enemyClearance(enemy, state.time)).toBe(0)
+          const gap = enemyProgress(front, state.time) - enemyProgress(enemy, state.time)
+          expect(gap).toBeGreaterThanOrEqual(MONSTER_SPACING - 1e-9)
         }
       }
     }
@@ -150,7 +169,7 @@ describe('Word Defense', () => {
     const state = hit(start())
     const first = state.enemies.find(enemy => deadline(enemy) === 9500)
     expect(enemyProgress(first, first.bornAt - 1)).toBe(0)
-    expect(enemyProgress(first, first.bornAt + 7000)).toBe(0.5)
+    expect(enemyProgress(first, first.bornAt + first.duration / 2)).toBe(0.5)
     expect(enemyProgress(first, 9501)).toBe(1)
     const safe = advanceBattle(state, 9499, inOrder)
     expect(safe.hearts).toBe(5)

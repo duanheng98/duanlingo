@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WordDefense } from './WordDefense.jsx'
 import * as sound from '../services/gameSounds.js'
@@ -117,6 +117,36 @@ describe('Word Defense', () => {
     expect(monster).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(cannon)
     expectHits(1)
+  })
+
+  it('keeps the follower on the same path and pace after the front monster is hit', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const field = () => render(<WordDefense words={words} onVictory={vi.fn()} onExit={vi.fn()} />).container
+    const control = field()
+    const battle = field()
+    await advance(4000)
+    await advance(1000)
+
+    // In the first column, spawn 3 leads spawn 1. Only shoot in the second game.
+    const position = game => {
+      const { left, top } = game.querySelector('[data-spawn="1"]').style
+      return { left, top }
+    }
+    const before = position(battle)
+    expect(before).toEqual(position(control))
+    const front = battle.querySelector('[data-spawn="3"]')
+    const word = words.find(item => front.getAttribute('aria-label') === `Monster: ${item.german}`)
+    fireEvent.click(front)
+    fireEvent.click(within(battle).getByLabelText(`Cannon: ${word.english}`))
+    expect(front).not.toBeInTheDocument()
+
+    // Sample throughout the old 1.2-second catch-up animation and beyond it.
+    for (let sample = 0; sample < 8; sample++) {
+      await advance(300)
+      expect(position(battle)).toEqual(position(control))
+    }
+    expect(position(battle).top).not.toBe(before.top)
   })
 
   it('keeps survivors in place on impact and freezes pending reinforcements during pause', async () => {

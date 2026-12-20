@@ -35,8 +35,10 @@
 .wd-score [role=progressbar] div { background: linear-gradient(#e9ffff 30%, #53d9ff 40%, #4ba9e8); height: 100%; transition: width 180ms ease-out; }
 
 .wd-field { flex: 1; min-height: 0; position: relative; overflow: hidden; }
-.wd-lanes { position: absolute; inset: 2.5% 1.5% 8%; --mob: clamp(88px, 13.8cqh, 120px); --lane-gap: 11px; }
+.wd-lanes { position: absolute; inset: 2.5% 1.5% 8%; --mob-size: clamp(88px, 13.8cqh, 120px); --lane-gap: 11px; }
 .wd-monster {
+  /* On short screens, fit the tap target and gap within the reserved part of the path. */
+  --mob: min(var(--mob-size), (100% * var(--monster-spacing) - var(--lane-gap)) / (1 + var(--monster-spacing)));
   position: absolute; transform: translateX(-50%); height: var(--mob);
   display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 0 3px;
   animation: wd-arrive .25s ease-out both; --edge: var(--ink);
@@ -177,7 +179,7 @@
 @container (height < 650px) {
   .wd-hud { padding-block: 0 5px; }
   .wd-score { margin-top: -3px; }
-  .wd-lanes { --mob: 88px; }
+  .wd-lanes { --mob-size: 88px; }
   .wd-battery { padding: 6px 8px max(9px, env(safe-area-inset-bottom)); gap: 6px; }
   .wd-game .wd-cannon { height: 67px; }
   .wd-instruction { min-height: 25px; }
@@ -190,7 +192,7 @@
   .wd-score svg, .wd-score [role=progressbar], .wd-wave span, .wd-emblem { display: none; }
   .wd-wave { font-size: 12px; }
   .wd-lives { gap: 0; }
-  .wd-lanes { --mob: min(72px, 18cqh); --lane-gap: 5px; }
+  .wd-lanes { --mob-size: min(72px, 18cqh); --lane-gap: 5px; }
   .wd-figure { height: 50%; min-height: 20%; }
   .wd-name { font-size: 11px; padding: 1px 5px; }
   .wd-health { margin-top: 1px; }

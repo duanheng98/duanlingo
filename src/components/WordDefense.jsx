@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Castle, Crosshair, Flame, Heart, Pause, Play, Shield, Swords, Trophy } from 'lucide-react'
 import {
-  advanceBattle, createBattle, enemyClearance, enemyProgress, fireAt, needsBattleClock, nextWave,
+  advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, needsBattleClock, nextWave,
 } from '../domain/wordDefense.js'
 import {
   getSoundSettings, playCannonShot, playGameSound, primeGameSounds, setDefenseMusic, stopGameSounds,
@@ -72,11 +72,9 @@ const positions = battle => {
   const time = battle.frozenAt ?? battle.time
   // Keep the entire moving tap target inside its lane, even in the six-enemy finale.
   const sway = laneWidth * (columns === 2 ? 0.18 : 0.12)
-  const gap = 'calc(var(--mob) + var(--lane-gap))'
-  const travel = 'calc(100% - var(--mob) - ' + gap + ')'
   return battle.enemies.map(enemy => {
     const progress = enemyProgress(enemy, time)
-    const top = 'calc(' + gap + ' * ' + enemyClearance(enemy, time) + ' + ' + travel + ' * ' + progress + ')'
+    const top = 'calc((100% - var(--mob)) * ' + progress + ')'
     // Both axes depend on this spawn's clock, never its index among survivors.
     const cycles = 2.5 + (enemy.spawn % 3) * 0.25
     const drift = Math.sin(progress * cycles * 2 * Math.PI + enemy.spawn * 2.4)
@@ -343,7 +341,7 @@ export const WordDefense = ({ words, targetLanguage = 'German', onVictory, onExi
         paused={!started || paused || victory} onPause={pause} />
       <div className="wd-field">
         <BattlefieldArt />
-        <div className="wd-lanes">
+        <div className="wd-lanes" style={{ '--monster-spacing': MONSTER_SPACING }}>
           {positions(battle).map(({ enemy, style }) => (
             <Enemy key={enemy.spawn} enemy={enemy} battle={battle} style={style}
               selected={aim ? aim.spawn === enemy.spawn : selectedEnemy === enemy}
