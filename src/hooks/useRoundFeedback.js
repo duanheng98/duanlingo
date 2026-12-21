@@ -11,7 +11,7 @@ const perfectRound = stats => stats.total > 0 && stats.correctCount === stats.to
 const playFeedback = (options, advance) => {
   const { correct, text, langCode, minMs, playback, speakFn = speak, timeout, combo } = options
   const sound = options.sound ?? (correct ? 'correct' : timeout ? 'timeout' : 'wrong')
-  const deadline = Date.now() + minMs
+  let deadline = Date.now() + minMs
   let timer
   let cancelled = false
   let currentAudio
@@ -57,6 +57,12 @@ const playFeedback = (options, advance) => {
     const result = playGameSound(sound, combo)
     const played = typeof result === 'boolean' ? result : await result
     if (cancelled) return
+    // A synchronized visual must get its full window even after an unfinished
+    // listening prompt or a suspended audio context. It also runs on mute.
+    if (options.onCueStart) {
+      deadline = Date.now() + minMs
+      options.onCueStart()
+    }
     const duration = played ? Math.ceil(gameSoundDuration(sound, combo) / 10) * 10 : 0
     if (!text) waitRemaining(duration)
     else if (duration) timer = window.setTimeout(pronounce, duration)

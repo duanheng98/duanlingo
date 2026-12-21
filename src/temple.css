@@ -211,19 +211,6 @@ body { background: var(--ink); }
   text-align: center; overflow-wrap: anywhere; max-width: 100%;
   margin-bottom: 25px; padding: 0 4px;
 }
-.puzzle-seal {
-  position: absolute; width: min(90cqw,59cqh); aspect-ratio: 1; top: 26%;
-  transform: translateY(-50%); pointer-events: none; z-index: -1;
-  mask-image: radial-gradient(circle,transparent 11%,black 55%);
-}
-.puzzle-seal .cipher-dial { width: 100%; opacity: .16; }
-.study-room[data-response=correct] .puzzle-seal { animation: cipher-unlock .48s ease-out both; }
-.study-room[data-response=wrong] .puzzle-seal { filter: sepia(1) saturate(4) hue-rotate(-48deg); }
-@keyframes cipher-unlock {
-  0% { transform: translateY(-50%); }
-  60% { filter: brightness(2.2); }
-  100% { transform: translateY(-50%) rotate(18deg); }
-}
 .nigate-marker { margin-bottom: 8px; align-self: flex-end; flex-shrink: 0; }
 .answer-tablets { display: grid; width: 100%; gap: 12px; }
 .temple-page .answer-tablets > button {
@@ -241,6 +228,9 @@ body { background: var(--ink); }
 }
 .temple-page .answer-tablets .bg-red-100 {
   border-color: #ff8874; color: #ffe7e0; background: #602831; opacity: 1;
+}
+.study-puzzle .answer-tablets > button.bg-slate-50:disabled {
+  opacity: 1; background: #101f33; border-color: #22354b; color: #9cabc0;
 }
 .answer-tablets > button:is(.bg-green-100,.bg-red-100)::after {
   content: '✓'; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--jade);
@@ -273,6 +263,11 @@ body { background: var(--ink); }
   .study-puzzle h2 { margin-bottom: 20px; font-size: 29px; }
   .study-puzzle button[aria-label^="Replay "] { width: 72px; height: 72px; }
 }
+@container (height < 440px) {
+  .study-puzzle .question-enter { padding-top: 20px; }
+  .study-puzzle button[aria-label^="Replay "] { margin-block: 4px 12px; }
+  .study-puzzle .question-enter > [aria-label="Time remaining"] { margin-bottom: 16px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .cipher-dial, .study-room[data-response=correct] .puzzle-seal { animation: none; }
+  .cipher-dial { animation: none; }
 }

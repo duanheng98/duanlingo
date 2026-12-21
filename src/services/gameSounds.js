@@ -1,4 +1,5 @@
 import { createDefenseMixer } from './defenseAudio.js'
+import { createStoneLock, STONE_CUE_MS, STONE_LOCK_MS } from './stoneLock.js'
 
 // Effects have their own output. Neither pronunciation nor the missing-word
 // cue in Listening Cloze goes through this volume control.
@@ -52,38 +53,53 @@ export const updateSoundSettings = patch => {
 }
 
 // Each note is [frequency in Hz, offset in ms, length in ms, optional end Hz].
-// The short attack and curved decay give the notes a soft, plucked quality.
+// The chimes share the D minor palette of the defense score. The last
+// ringing note also sets the start of pronunciation.
 const cues = {
-  countdown: [[196, 0, 270, 98], [784, 0, 150], [1175, 14, 130]],
-  charge: [[262, 0, 250], [523, 0, 170], [784, 65, 200], [1047, 130, 320]],
-  load: [[1250, 0, 50, 550], [330, 25, 55]],
+  countdown: [[147, 0, 270], [440, 9, 185], [587, 18, 125]],
+  charge: [[294, 0, 250], [440, 36, 185], [659, 76, 195], [880, 130, 320]],
+  load: [[587, 0, 48, 440], [294, 25, 55]],
   // Fallback for environments with oscillators but no audio buffers.
   shot: [[230, 0, 270, 48], [390, 0, 150, 126], [185, 115, 180, 63]],
   warning: [[784, 0, 75], [784, 105, 75]],
   breach: [[220, 0, 225, 65], [330, 40, 260, 82]],
-  wrong: [[311, 0, 145, 196]],
-  timeout: [[392, 0, 90], [262, 90, 140]],
-  pop: [[440, 0, 55, 880]],
-  flip: [[1350, 0, 38, 330], [880, 22, 56, 220]],
-  match: [[659, 0, 115], [988, 68, 128]],
-  promoted: [[523, 0, 65], [659, 27, 70], [784, 54, 65]],
-  review: [[659, 0, 85], [880, 35, 85]],
-  mastered: [[523, 0, 170], [784, 80, 190], [1047, 160, 220], [1319, 250, 340]],
-  cleared: [[392, 0, 150], [523, 95, 155], [659, 190, 245], [784, 205, 320]],
-  complete: [[784, 0, 195], [659, 125, 195], [587, 245, 180], [523, 375, 370]],
-  perfect: [[523, 0, 180], [659, 90, 170], [784, 180, 190], [1047, 270, 180],
-    [784, 400, 290], [1047, 410, 335], [1319, 420, 360]],
+  wrong: [[294, 0, 145, 196]],
+  timeout: [[349, 0, 90], [220, 90, 140]],
+  pop: [[587, 0, 55, 660]],
+  flip: [[784, 0, 38, 587], [392, 22, 56, 330]],
+  match: [[440, 0, 115], [659, 68, 128]],
+  promoted: [[294, 0, 96], [440, 27, 84], [880, 54, 65]],
+  review: [[349, 0, 95], [587, 35, 85]],
+  mastered: [[294, 0, 240], [440, 80, 230], [698, 160, 230], [1175, 250, 340]],
+  cleared: [[220, 0, 210], [330, 95, 210], [440, 190, 245], [587, 205, 320]],
+  complete: [[587, 0, 215], [440, 125, 220], [349, 245, 220], [294, 375, 370]],
+  perfect: [[294, 0, 215], [440, 90, 200], [587, 180, 220], [880, 270, 220],
+    [440, 400, 290], [659, 410, 335], [1175, 420, 360]],
 }
 
 const correctCue = combo => {
   const count = settings.combo && Number.isSafeInteger(combo) && combo > 0 ? combo : 1
-  if (count === 5) return [[784, 0, 85], [1047, 32, 85]]
-  if (count % 5 === 0) return [[784, 0, 95], [1047, 12, 95], [1319, 24, 93]]
-  const scale = count < 5 ? [523, 587, 659, 784] : [880, 988, 1047, 1175]
+  if (count === 5) return [[587, 0, 95], [880, 32, 85]]
+  if (count % 5 === 0) return [[587, 0, 105], [880, 12, 95], [1175, 24, 93]]
+  const scale = count < 5 ? [440, 523, 587, 698] : [587, 698, 784, 880]
   return [[scale[(count - 1) % 5], 0, 115]]
 }
 
+const isEntry = name => name === 'queueLearning' || name === 'queueReview'
+
+// Offsets start at the latch. Leave a beat after the rising bells, then
+// strike a D minor chord from bass to treble as the swords come into view.
+const entryBells = name => [
+  [147, 39, 387], [220, 92, 218], [name === 'queueLearning' ? 294 : 330, 145, 185], [440, 205, 170],
+  [147, 304, 286], [349, 310, 280], [587, 322, 268], [880, 351, 207],
+]
+
 const notesFor = (name, combo) => {
+  if (isEntry(name)) {
+    const bells = entryBells(name).map(([hz, offset, length]) => [hz, STONE_LOCK_MS + offset, length])
+    if (settings.combo && combo > 0 && combo % 5 === 0) bells.push([1175, STONE_LOCK_MS + 413, 177])
+    return bells
+  }
   // Use one reward even when a streak milestone and a word finish coincide.
   if (settings.combo && combo > 0 && combo % 5 === 0 && ['match', 'promoted', 'review'].includes(name)) {
     return correctCue(combo)
@@ -92,9 +108,44 @@ const notesFor = (name, combo) => {
   return Array.isArray(cues[name]) ? cues[name] : []
 }
 
-export const gameSoundDuration = (name, combo = 0) => Math.ceil(Math.max(
-  0, ...notesFor(name, combo).map(([, offset, duration]) => offset + duration),
-))
+export const gameSoundDuration = (name, combo = 0) => {
+  const ends = notesFor(name, combo).map(([, offset, duration]) => offset + duration)
+  return Math.ceil(Math.max(isEntry(name) ? STONE_CUE_MS : 0, ...ends))
+}
+
+// [pitch ratio, peak, onset ms, attack ms, fraction of the remaining note].
+// The bright strike dies first. A quieter fifth swells behind it like a
+// reflection, inside the same note so there's no echo over the next word.
+const chime = [
+  [1, 0.64, 0, 3.5, 0.78],
+  [2.67, 0.25, 0, 1.5, 0.65],
+  [4.1, 0.11, 0, 1, 0.44],
+  [1.501, 0.22, 24, 11, 1],
+]
+const bronze = [
+  [1, 0.45, 0, 4, 1],
+  [2.012, 0.22, 0, 2, 0.78],
+  [4.12, 0.16, 0, 1, 0.52],
+  [1.50, 0.18, 39, 13, 1],
+]
+const stone = [
+  [1, 0.74, 0, 5, 1],
+  [2.06, 0.23, 0, 3, 0.65],
+  [3.52, 0.18, 0, 1.2, 0.38],
+]
+const tile = [
+  [1, 0.85, 0, 2, 1],
+  [3.18, 0.22, 0, 1, 0.55],
+]
+const plain = [[1, 1, 0, 6, 1]]
+
+const timbreFor = name => {
+  if (isEntry(name)) return bronze
+  if (name === 'wrong' || name === 'timeout') return stone
+  if (name === 'pop' || name === 'flip' || name === 'load') return tile
+  if (name === 'shot' || name === 'breach' || name === 'warning') return plain
+  return chime
+}
 
 const RESUME_BUDGET_MS = 90
 let context
@@ -103,6 +154,7 @@ let activeCue
 let cueId = 0
 let shotId = 0
 let mixer
+let lockBuffer
 let musicIntensity = null
 
 const syncMusic = () => {
@@ -130,6 +182,7 @@ const releaseContext = () => {
   stopEffects()
   mixer?.pauseMusic()
   mixer = null
+  lockBuffer = null
   const previous = context
   context = null
   resuming = null
@@ -160,6 +213,7 @@ export const primeGameSounds = ({ withMusic = false } = {}) => {
       const audio = new AudioContext()
       context = audio
       mixer = null
+      lockBuffer = null
       resuming = null
       audio.addEventListener?.('statechange', () => {
         if (context !== audio) return
@@ -271,6 +325,25 @@ export const playGameSound = (name, combo = 0) => {
   })
 }
 
+// Reuse the stone recording for each entry, but give each play its own source.
+const createLockSource = () => {
+  if (!context.createBufferSource || !context.createBuffer) return null
+  try {
+    if (!lockBuffer) {
+      const rate = 24000
+      const samples = createStoneLock(rate)
+      const buffer = context.createBuffer(1, samples.length, rate)
+      buffer.getChannelData(0).set(samples)
+      lockBuffer = buffer
+    }
+    const source = context.createBufferSource()
+    source.buffer = lockBuffer
+    return source
+  } catch {
+    return null
+  }
+}
+
 const scheduleSound = (name, notes) => {
   try {
     const output = context.createGain()
@@ -278,18 +351,9 @@ const scheduleSound = (name, notes) => {
     activeCue = { output, voices }
     output.gain.value = (settings.volume / 100) * (name === 'flip' || name === 'pop' ? 0.065 : 0.14)
     output.connect(context.destination)
-    const start = context.currentTime
-    for (const [hz, offset, duration, endHz] of notes) {
-      const at = start + offset / 1000
-      const end = at + duration / 1000
-      const voice = context.createOscillator()
-      const envelope = context.createGain()
-      voice.type = name === 'flip' ? 'triangle' : 'sine'
-      voice.frequency.setValueAtTime(hz, at)
-      if (endHz) voice.frequency.exponentialRampToValueAtTime(endHz, end)
-      envelope.gain.setValueAtTime(0, at)
-      envelope.gain.linearRampToValueAtTime(1, at + 0.006)
-      envelope.gain.exponentialRampToValueAtTime(0.001, end)
+    // Sources and oscillators belong to the same cue. Leaving the session or
+    // muting during the turn also cancels the strike scheduled for later.
+    const connect = (voice, envelope) => {
       voice.connect(envelope)
       envelope.connect(output)
       voices.add(voice)
@@ -302,8 +366,43 @@ const scheduleSound = (name, notes) => {
           if (activeCue?.output === output) activeCue = null
         }
       }
+    }
+    const entry = isEntry(name)
+    const lock = entry && createLockSource()
+    const start = context.currentTime
+    const timbre = timbreFor(name)
+    const strike = ([hz, offset, duration, endHz], [ratio, peak, delay, attack, length]) => {
+      const at = start + (offset + delay) / 1000
+      // Resolve the release in milliseconds before converting to the audio
+      // clock so all layers ending with the latch share its exact end time.
+      const end = start + (offset + delay + (duration - delay) * length) / 1000
+      const voice = context.createOscillator()
+      const envelope = context.createGain()
+      voice.type = 'sine'
+      voice.frequency.setValueAtTime(hz * ratio, at)
+      if (endHz) voice.frequency.exponentialRampToValueAtTime(endHz * ratio, end)
+      envelope.gain.setValueAtTime(0, at)
+      envelope.gain.linearRampToValueAtTime(peak, at + attack / 1000)
+      if (timbre === chime || timbre === stone || timbre === bronze) {
+        envelope.gain.exponentialRampToValueAtTime(peak * 0.16, at + (end - at) * 0.69)
+      }
+      envelope.gain.exponentialRampToValueAtTime(peak * 0.001, end)
+      connect(voice, envelope)
       voice.start(at)
       voice.stop(end)
+    }
+    if (lock) {
+      const gain = context.createGain()
+      gain.gain.value = 1.15
+      connect(lock, gain)
+      lock.start(start)
+    } else if (entry) {
+      // Fallback for environments with oscillators but no audio buffers.
+      strike([170, 0, STONE_LOCK_MS, 95], [1, 0.32, 0, 9, 1])
+      strike([330, STONE_LOCK_MS, 100, 105], [1, 0.74, 0, 2, 1])
+    }
+    for (const note of notes) {
+      for (const partial of timbre) strike(note, partial)
     }
     return true
   } catch {

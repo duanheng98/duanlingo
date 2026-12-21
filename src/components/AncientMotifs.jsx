@@ -15,6 +15,33 @@ export const Rune = ({ index }) => (
   </svg>
 )
 
+// The golden key is engraved in the dial. Only the glow of the rune bands
+// changes independently of the wheel's rotation.
+export const RuneDial = memo(function RuneDial() {
+  const quarters = [0, 90, 180, 270]
+  return (
+    <svg className="rune-dial" viewBox="-100 -100 200 200" fill="none" stroke="currentColor">
+      <g className="dial-rim" strokeWidth=".6">
+        <circle r="98" />
+        <circle r="77" />
+        {quarters.slice(1).map(angle => (
+          <path key={angle} transform={`rotate(${angle})`} d="M0-94 4-87 0-80-4-87Z" fill="currentColor" />
+        ))}
+      </g>
+      <path className="seal-key" d="M0-92 5-87 0-82-5-87Z" stroke="none" />
+      {[0, 1, 2].map(band => (
+        <g key={band} className="dial-runes" style={{ '--band': band }}
+          strokeWidth="2.1" strokeLinejoin="round" strokeLinecap="round">
+          {quarters.map((angle, index) => (
+            <path key={angle} d={marks[(index * 3 + band) % marks.length]}
+              transform={`rotate(${angle + (band + 1) * 22.5}) translate(0 -87) scale(.66) translate(-8 -11)`} />
+          ))}
+        </g>
+      ))}
+    </svg>
+  )
+})
+
 export const Vista = memo(function Vista() {
   return <div className="temple-vista" aria-hidden="true"><TempleVista /></div>
 })

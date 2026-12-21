@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { STONE_CUE_MS, STONE_LOCK_MS } from './stoneLock.js'
 
 const fakeAudio = (state = 'running') => {
   const parameter = () => ({
@@ -29,6 +30,26 @@ const fakeAudio = (state = 'running') => {
   const voices = () => context.createOscillator.mock.results.map(result => result.value)
   const sources = () => context.createBufferSource.mock.results.map(result => result.value)
   return { context, AudioContext, voices, sources }
+}
+
+// Each bell has a fundamental, two overtones and a delayed reflection.
+const chimeRoots = partials => {
+  expect(partials.length).toBeGreaterThan(0)
+  expect(partials.length % 4).toBe(0)
+  return partials.filter((_, index) => index % 4 === 0)
+    .map(voice => voice.frequency.setValueAtTime.mock.calls[0][0])
+}
+
+// A miss is one downward strike, including its two overtones.
+const expectOneMiss = voices => {
+  expect(voices).toHaveLength(3)
+  expect(voices[0].frequency.setValueAtTime).toHaveBeenCalledWith(294, 1)
+  for (const voice of voices) {
+    expect(voice.start).toHaveBeenCalledExactlyOnceWith(1)
+    const [from] = voice.frequency.setValueAtTime.mock.calls[0]
+    const [to] = voice.frequency.exponentialRampToValueAtTime.mock.calls[0]
+    expect(to).toBeLessThan(from)
+  }
 }
 
 afterEach(() => {
@@ -78,6 +99,64 @@ describe('device sound preferences', () => {
 })
 
 describe('game sounds', () => {
+  it.each([
+    ['queueLearning', 1, [147, 220, 294, 440]],
+    ['queueReview', 1, [147, 220, 330, 440]],
+    ['queueLearning', 10, [147, 220, 294, 440]],
+  ])('resolves the %s bells into a chord after the latch at combo %i', async (entry, combo, ascent) => {
+    const sounds = await import('./gameSounds.js')
+    const { context, voices } = fakeAudio()
+    sounds.playGameSound(entry, combo)
+    const accent = combo === 10 ? [1175] : []
+    expect(chimeRoots(voices())).toEqual([...ascent, 147, 349, 587, 880, ...accent])
+    const starts = voices().filter((_, index) => index % 4 === 0).map(voice => voice.start.mock.calls[0][0])
+    expect(starts[0]).toBeGreaterThan(context.currentTime + STONE_LOCK_MS / 1000)
+    starts.slice(1, 4).forEach((time, i) => expect(time - starts[i]).toBeGreaterThan(0.05))
+    expect(starts[4] - starts[3]).toBeGreaterThan(0.09)
+    expect(starts[7] - starts[4]).toBeLessThan(0.05)
+    expect(sounds.gameSoundDuration(entry, combo)).toBe(970)
+  })
+
+  it('schedules a single scrape before the entry chime, including on a combo milestone', async () => {
+    const sounds = await import('./gameSounds.js')
+    const { context, sources, voices } = fakeAudio()
+    for (const [name, combo] of [['queueLearning', 1], ['queueReview', 5]]) {
+      const before = voices().length
+      expect(sounds.playGameSound(name, combo)).toBe(true)
+      const source = sources().at(-1)
+      expect(source.start).toHaveBeenCalledExactlyOnceWith(context.currentTime)
+      expect(source.buffer.duration * 1000).toBe(STONE_CUE_MS)
+      const duration = sounds.gameSoundDuration(name, combo)
+      expect(duration).toBeGreaterThan(STONE_CUE_MS)
+      const chimes = voices().slice(before)
+      expect(chimes.length).toBeGreaterThan(0)
+      for (const chime of chimes) {
+        expect(chime.start.mock.calls[0][0]).toBeGreaterThanOrEqual(context.currentTime + STONE_LOCK_MS / 1000)
+        expect(chime.stop.mock.calls[0][0]).toBeLessThanOrEqual(context.currentTime + duration / 1000)
+      }
+    }
+    expect(context.createBuffer).toHaveBeenCalledOnce()
+    expect(sources()).toHaveLength(2)
+    expect(sources()[0].stop).toHaveBeenCalledOnce()
+    sounds.updateSoundSettings({ enabled: false })
+    expect(sources()[1].stop).toHaveBeenCalledOnce()
+    expect(sounds.playGameSound('queueLearning')).toBe(false)
+    expect(sources()).toHaveLength(2)
+  })
+
+  it('keeps the latch when buffers are unavailable and leaves battle rewards alone', async () => {
+    const sounds = await import('./gameSounds.js')
+    const { context, sources, voices } = fakeAudio()
+    sounds.playGameSound('promoted', 5)
+    expect(sources()).toHaveLength(0)
+    const before = voices().length
+    context.createBuffer = undefined
+    expect(sounds.playGameSound('queueReview')).toBe(true)
+    expect(voices()[before].start).toHaveBeenCalledWith(1)
+    expect(voices()[before + 1].start).toHaveBeenCalledWith(1 + STONE_LOCK_MS / 1000)
+    expect(sources()).toHaveLength(0)
+  })
+
   it('layers a cannon hit under reward cues and music without restarting or silencing the loop', async () => {
     const sounds = await import('./gameSounds.js')
     const { context, sources } = fakeAudio()
@@ -168,7 +247,7 @@ describe('game sounds', () => {
     expect(voices()).toHaveLength(0)
     const next = fakeAudio()
     expect(sounds.playGameSound('wrong')).toBe(true)
-    expect(next.voices()).toHaveLength(1)
+    expectOneMiss(next.voices())
   })
 
   it('uses a fresh context per game and isolates late state changes from the previous game', async () => {
@@ -186,9 +265,11 @@ describe('game sounds', () => {
     expect(hell.context.close).toHaveBeenCalledOnce()
     expect(sounds.playGameSound('correct')).toBe(true)
     oldStateChange()
-    expect(next.voices()[0].stop).toHaveBeenCalledOnce()
+    const first = next.voices()
+    expect(first).toHaveLength(4)
+    for (const voice of first) expect(voice.stop).toHaveBeenCalledOnce()
     expect(sounds.playGameSound('wrong')).toBe(true)
-    expect(next.voices()).toHaveLength(2)
+    expectOneMiss(next.voices().slice(first.length))
     expect(next.AudioContext).toHaveBeenCalledOnce()
   })
 
@@ -206,8 +287,7 @@ describe('game sounds', () => {
     resolve()
     await expect(previous).resolves.toBe(false)
     await expect(current).resolves.toBe(true)
-    expect(voices()).toHaveLength(1)
-    expect(voices()[0].start).toHaveBeenCalledOnce()
+    expectOneMiss(voices())
   })
 
   it('does not wait indefinitely or play late audio from a stalled context', async () => {
@@ -225,7 +305,7 @@ describe('game sounds', () => {
     resolve()
     await vi.advanceTimersByTimeAsync(100)
     expect(voices()).toHaveLength(0)
-    expect(next.voices()).toHaveLength(1)
+    expectOneMiss(next.voices())
     expect(next.context.close).not.toHaveBeenCalled()
   })
 
@@ -258,25 +338,53 @@ describe('game sounds', () => {
     expect(quieterOutput.gain.value).toBeCloseTo(initialOutput.gain.value / 2)
   })
 
+  it('releases the bright overtones early and ends the quiet reflection before speech', async () => {
+    const { voices } = fakeAudio()
+    const sounds = await import('./gameSounds.js')
+    sounds.playGameSound('correct', 1)
+    const [body, overtone, strike, reflection] = voices()
+    const end = voice => voice.stop.mock.calls[0][0]
+    const peak = voice => voice.connect.mock.calls[0][0].gain.linearRampToValueAtTime.mock.calls[0][0]
+    expect(end(strike)).toBeLessThan(end(overtone))
+    expect(end(overtone)).toBeLessThan(end(body))
+    expect(peak(reflection)).toBeLessThan(peak(body))
+    expect(reflection.start).toHaveBeenCalledWith(1.024)
+    expect(end(reflection)).toBeCloseTo(1.115, 6)
+    expect(sounds.gameSoundDuration('correct', 1)).toBe(115)
+  })
+
   it('plays ascending steps and short milestone chords with a steady basic tone when combo is disabled', async () => {
     const { voices } = fakeAudio()
     const sounds = await import('./gameSounds.js')
     const pitches = combo => {
       const before = voices().length
       expect(sounds.playGameSound('correct', combo)).toBe(true)
-      return voices().slice(before).map(voice => {
+      const partials = voices().slice(before)
+      for (const voice of partials) {
         expect(voice.stop.mock.calls[0][0]).toBeLessThanOrEqual(1.12)
-        return voice.frequency.setValueAtTime.mock.calls[0][0]
-      })
+      }
+      return chimeRoots(partials)
     }
-    expect([1, 2, 3, 4].map(pitches)).toEqual([[523], [587], [659], [784]])
-    expect(pitches(5)).toEqual([784, 1047])
-    expect(pitches(10)).toHaveLength(3)
+    expect([1, 2, 3, 4].map(pitches)).toEqual([[440], [523], [587], [698]])
+    expect(pitches(5)).toEqual([587, 880])
+    expect(pitches(10)).toEqual([587, 880, 1175])
     expect(pitches(15)).toHaveLength(3)
     expect(sounds.gameSoundDuration('correct', 10)).toBe(117)
     sounds.updateSoundSettings({ combo: false })
-    expect(pitches(10)).toEqual([523])
+    expect(pitches(10)).toEqual([440])
     expect(sounds.gameSoundDuration('correct', 10)).toBe(115)
+  })
+
+  it('cancels the reflection even if the player mutes during the initial strike', async () => {
+    const { context, voices } = fakeAudio()
+    const sounds = await import('./gameSounds.js')
+    sounds.playGameSound('correct', 5)
+    context.currentTime = 1.005
+    sounds.updateSoundSettings({ enabled: false })
+    expect(voices()).toHaveLength(8)
+    for (const voice of voices()) {
+      expect(voice.stop.mock.lastCall[0]).toBeCloseTo(1.015, 6)
+    }
   })
 
   it('fades out old cues on replacement or mute, even when old callbacks arrive late', async () => {

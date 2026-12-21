@@ -1,9 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { getTranslationTimeLimit, HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges } from './sessionTasks.js'
+import { getStudyProgress, getTranslationTimeLimit, HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges } from './sessionTasks.js'
 
 const completeTask = (progress, task) => ({
   ...progress,
   [task]: progress[task] + 1,
+})
+
+describe('getStudyProgress', () => {
+  it('counts only the required learning successes for the current word', () => {
+    const word = { status: 1, learningProgress: { select: 5, reverseSelect: 2, listening: '2', spelling: 1 } }
+    expect(getStudyProgress({}, 'learning')).toEqual({ completed: 0, total: 8 })
+    expect(getStudyProgress(word, 'learning')).toEqual({ completed: 7, total: 8 })
+    const final = { ...word, ...studyAnswerChanges(word, 'learning', 'listening', true, 1234) }
+    expect(getStudyProgress(final, 'learning')).toEqual({ completed: 8, total: 8 })
+  })
+
+  it('credits each task on the saved review plan once, even after a miss', () => {
+    const word = {
+      status: 3, reviewPlan: ['spelling', 'sentence', 'select'],
+      reviewProgress: { spelling: 1, sentence: 2, listening: 1 },
+    }
+    const missed = { ...word, ...studyAnswerChanges(word, 'review', 'select', false, 1234) }
+    expect(getStudyProgress(missed, 'review')).toEqual({ completed: 2, total: 3 })
+    const final = { ...missed, ...studyAnswerChanges(missed, 'review', 'select', true, 2345) }
+    expect(getStudyProgress(final, 'review')).toEqual({ completed: 3, total: 3 })
+  })
+
+  it('uses the five Hell Training targets independently of the pending review', () => {
+    const word = { hellProgress: { spelling: 2, listening: 5 }, reviewProgress: { listening: 1 } }
+    expect(getStudyProgress(word, 'hell')).toEqual({ completed: 4, total: 5 })
+    expect(getStudyProgress(word, 'review')).toEqual({ completed: 1, total: 3 })
+  })
 })
 
 describe('pickHellTask', () => {

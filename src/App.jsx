@@ -34,7 +34,7 @@ import {
   normalizeDecks
 } from './domain/decks.js';
 import {
-  getTranslationTimeLimit, HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges
+  getStudyProgress, getTranslationTimeLimit, HELL_REQUIREMENTS, pickHellTask, pickLearningTask, studyAnswerChanges
 } from './domain/sessionTasks.js';
 import { pickReviewTask, refreshSchedule, STATUS } from './domain/reviewSchedule.js';
 import {
@@ -61,6 +61,7 @@ import { ComboBadge } from './components/ComboBadge.jsx';
 import { Dashboard, DeckLibrary } from './components/ExpeditionMenu.jsx';
 import { SUPPORTED_LANGUAGES } from './domain/languages.js';
 import { Cipher, Rune } from './components/AncientMotifs.jsx';
+import { StudySeal } from './components/StudySeal.jsx';
 import './temple.css';
 import { 
   Swords,
@@ -517,7 +518,7 @@ const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
 // --- CORE SESSION CONTROLLER ---
 const DefenseNotice = ({ word, langCode }) => (
   <div role="status" className="promotion-notice pointer-events-none flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 shadow-sm ring-1 ring-emerald-200">
-    <CheckCircle aria-hidden="true" size={15} className="shrink-0" />
+    <Swords aria-hidden="true" size={16} className="shrink-0" />
     <span className="truncate" lang={langCode}>{word.german}</span>
     <span className="shrink-0">→ Word Defense</span>
   </div>
@@ -567,7 +568,9 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [failedIds, setFailedIds] = useState([]);
   const [showPreview, setShowPreview] = useState(false);
   const [showHellClear, setShowHellClear] = useState(false);
-  const [feedbackState, setFeedbackState] = useState(null); 
+  const [response, setResponse] = useState(null);
+  const [answerProgress, setAnswerProgress] = useState(null);
+  const feedbackState = response === 'queued' || response === 'unlock' ? 'correct' : response;
   const [selectedOption, setSelectedOption] = useState(null); 
   const [activeTask, setActiveTask] = useState(null);
   const [currentOptions, setCurrentOptions] = useState([]);
@@ -639,7 +642,6 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     if (processing.current) return;
     processing.current = true;
 
-    setFeedbackState(isCorrect ? 'correct' : 'wrong');
     setSelectedOption(optionId);
     
     const stats = sessionStats[currentCard.id];
@@ -675,6 +677,14 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     const completed = updatedCard && isCorrect && (
       mode === 'hell' ? !updatedCard.isNigate : updatedCard.pendingDefense === mode
     );
+    const queued = completed && mode !== 'hell' && !queue.some(word => word.id === updatedCard.id);
+    if (isCorrect && updatedCard) {
+      const progress = getStudyProgress(updatedCard, mode);
+      // Clearing Hell Training resets its saved counters on the same tap.
+      setAnswerProgress(mode === 'hell' && completed ? { ...progress, completed: progress.total } : progress);
+    }
+    if (queued) setNotice(null);
+    setResponse(queued ? 'queued' : isCorrect ? 'correct' : 'wrong');
     const failed = mode === 'hell' && !isCorrect;
     // In Review each planned task gets one attempt per session, including misses.
     const retained = !completed && mode !== 'hell' && (appearances >= SESSION_APPEARANCE_LIMIT
@@ -685,20 +695,21 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
 
     const advance = () => {
       setShowHellClear(false);
-      setFeedbackState(null);
+      setResponse(null);
+      setAnswerProgress(null);
       setSelectedOption(null);
       processing.current = false;
       setActivePool(nextPool);
       pickNext(nextPool, updatedStats);
     };
 
-    const sound = completed && mode !== 'hell' ? (mode === 'learning' ? 'promoted' : 'review') : undefined;
     answer({
       correct: isCorrect,
       counted: Boolean(updatedCard),
       timeout: (activeTask === 'listening' || translationTimeLimit != null) && optionId == null && !isCorrect,
-      minMs: studyFeedbackMs(activeTask, isCorrect),
-      sound,
+      minMs: queued ? 600 : studyFeedbackMs(activeTask, isCorrect),
+      sound: queued ? (mode === 'learning' ? 'queueLearning' : 'queueReview') : undefined,
+      onCueStart: queued ? () => setResponse('unlock') : undefined,
       langCode,
       playback,
       text: activeTask === 'listening' ? undefined
@@ -713,7 +724,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
           celebrationTimer.current = window.setTimeout(advance, 1200);
           return;
         }
-        if (nextPool.length) setNotice(updatedCard);
+        if (queued && nextPool.length) setNotice(updatedCard);
       }
       if (updatedCard && failed) setFailedIds(previous => [...previous, updatedCard]);
       if (updatedCard && retained) setRetainedIds(previous => [...previous, updatedCard]);
@@ -760,7 +771,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
                                         <CheckCircle className="w-4 h-4 shrink-0"/>
                                         <span className="min-w-0 break-words font-bold">{w.german}</span>
                                         {mode !== 'hell' && queue.some(item => item.id === w.id) && (
-                                          <span className="ml-auto shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">Queued</span>
+                                          <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700"><Swords aria-hidden="true" size={13} />Queued</span>
                                         )}
                                     </div>
                                 ))}
@@ -824,11 +835,13 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   }
 
   return (
-    <div data-response={feedbackState} className="study-room flex flex-col h-full relative">
+    <div data-response={response} className="study-room flex flex-col h-full relative">
        <div className="study-header z-10 flex min-h-16 shrink-0 items-center gap-1 bg-white px-3 shadow-sm">
           <button type="button" aria-label="Exit session" onClick={onComplete} className="grid size-11 shrink-0 place-items-center text-slate-500 hover:text-slate-700"><XCircle className="size-6"/></button>
           <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-            {notice ? <DefenseNotice key={notice.id} word={notice} langCode={langCode} /> : (
+            {response === 'unlock' && activeTask === 'listening' ? (
+              <span className="truncate text-lg font-bold text-amber-700" lang={langCode}>{currentCard.german}</span>
+            ) : notice ? <DefenseNotice key={notice.id} word={notice} langCode={langCode} /> : (
               <>
                 {mode === 'hell' && <Flame className="size-5 text-red-500" />}
                 <span className="session-name">{mode === 'hell' ? 'Hell Training' : mode}</span>
@@ -846,13 +859,20 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
              )}
            </div>
            <div role="status" aria-live="polite" className="sr-only">
-             {feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong'
+             {response === 'unlock' ? `${currentCard.german} queued for Word Defense.` :
+               feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong'
                ? `Incorrect. The correct answer is ${activeTask === 'reverseSelect' || activeTask === 'listening' ? currentCard.english : currentCard.german}.` : ''}
            </div>
          </>
        )}
-       <div className="study-puzzle relative flex flex-1 flex-col items-center justify-center-safe overflow-y-auto p-5">
-           <div className="puzzle-seal" aria-hidden="true"><Cipher /></div>
+       <div className="relative min-h-0 flex-1">
+         <StudySeal
+           key={sessionStep}
+           progress={getStudyProgress(currentCard, mode)}
+           answer={response === 'queued' ? null : answerProgress}
+           unlocking={response === 'unlock'}
+         />
+         <div className="study-puzzle absolute inset-0 flex flex-col items-center justify-center-safe overflow-y-auto p-5">
            {currentCard.isNigate && mode !== 'hell' && (<div className="nigate-marker flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 px-2 py-1 rounded-full"><Skull className="w-3 h-3" /> NIGATE</div>)}
            {activeTask === 'sentence' && (
                <SessionSentenceBuilder 
@@ -878,6 +898,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
            {activeTask === 'listening' && <ListeningGame key={currentCard.id + 'lis' + sessionStep} card={currentCard} options={currentOptions} onAnswer={handleAnswer} feedbackState={feedbackState} selectedOption={selectedOption} langCode={langCode}/>}
            {/* FIX: Add sessionStep to key to force reset on re-render of same word */}
            {activeTask === 'spelling' && <SpellingGame key={currentCard.id + 'spe' + sessionStep} card={currentCard} onAnswer={handleAnswer} feedbackState={feedbackState} targetLanguage={targetLanguage}/>}
+         </div>
        </div>
     </div>
   );

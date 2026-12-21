@@ -38,6 +38,24 @@ export const pickHellTask = (progress = {}, random = Math.random) => {
 
 const LEARNING_TARGETS = { select: 3, reverseSelect: 2, listening: 3 }
 
+export const getStudyProgress = (word, mode) => {
+  if (mode === 'review') {
+    const plan = getReviewPlan(word)
+    const completed = plan.filter(task => word.reviewProgress?.[task] > 0).length
+    return { completed, total: plan.length }
+  }
+
+  const targets = mode === 'hell' ? HELL_REQUIREMENTS : LEARNING_TARGETS
+  const progress = mode === 'hell' ? word.hellProgress : word.learningProgress
+  let completed = 0
+  let total = 0
+  for (const [task, count] of Object.entries(targets)) {
+    completed += Math.min(count, Math.floor(safeProgress(progress?.[task])))
+    total += count
+  }
+  return { completed, total }
+}
+
 export const getTranslationTimeLimit = (word, mode, task) => {
   if (mode !== 'learning' || (task !== 'select' && task !== 'reverseSelect')) return null
   const completed = safeProgress(word.learningProgress?.[task])

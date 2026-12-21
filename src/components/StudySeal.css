@@ -1,0 +1,84 @@
+/* Match the question's p-5 content area, even when the prompt scrolls. */
+.study-seal {
+  position: absolute; inset: 0; padding: 1.25rem; pointer-events: none; container-type: size; overflow: hidden;
+}
+.puzzle-seal {
+  --diameter: min(90cqw,59cqh);
+  position: absolute; width: var(--diameter); aspect-ratio: 1;
+  left: 50%; top: max(26%,var(--diameter) / 2); transform: translate(-50%,-50%);
+}
+.seal-wheel, .rune-dial, .seal-steps { position: absolute; inset: 0; width: 100%; }
+.seal-steps { color: #f3c878; }
+.seal-wheel { transform: rotate(var(--angle)); }
+.rune-dial { color: #f3c878; --rim: .16; --dim: .10; --lit: .34; }
+.dial-rim { opacity: var(--rim); }
+.dial-runes {
+  opacity: var(--lit); color: #ffda8b;
+  filter: drop-shadow(0 0 2px #ffc55da8);
+}
+.study-room[data-response=wrong] .puzzle-seal { filter: sepia(1) saturate(4) hue-rotate(-48deg); }
+
+.seal-key {
+  fill: #fbd386; filter: drop-shadow(0 0 3px #ffc054ab);
+}
+/* Two fixed notches mark where the moving diamond will lock. */
+.seal-socket, .seal-vault {
+  position: absolute; left: 50%; top: 6.5%; aspect-ratio: 1; transform: translate(-50%,-50%);
+}
+.seal-socket { width: 11%; }
+.seal-socket::before, .seal-socket::after {
+  content: ''; position: absolute; left: 35%; width: 30%; height: 19%; background: #eac685bf;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.seal-socket::after { bottom: 0; transform: rotate(180deg); }
+.seal-wheel[data-turning=true] .rune-dial { --dim: .18; --lit: .5; }
+.study-room[data-response=unlock] .rune-dial { --rim: .58; --dim: .28; --lit: .76; }
+.study-room[data-response=unlock] .seal-key { fill: #fff3bd; filter: drop-shadow(0 0 4px #ffc054); }
+.seal-vault {
+  width: 14%; border-radius: 50%; overflow: hidden; isolation: isolate;
+  display: grid; place-items: center; border: 1px solid #dcb875; color: #ffe4a0;
+  background: radial-gradient(circle,#285b63,#102737 65%,#0a1a2a);
+  box-shadow: 0 0 12px #f6be605e;
+}
+.seal-swords { width: 65%; height: 65%; filter: drop-shadow(0 0 5px #f6be605e); }
+.stone-door { position: absolute; inset: 0 50% 0 0; --slide: -102%; transform: translateX(var(--slide)); }
+.stone-door.right { inset: 0 0 0 50%; --slide: 102%; }
+.stone-door.right svg { transform: scaleX(-1); }
+.stone-door svg { width: 100%; height: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .seal-steps circle { transition: opacity 100ms calc(var(--lock-time) - 100ms); }
+  .dial-runes { animation: rune-glow 4.8s calc(var(--band) * -1.6s) ease-in-out infinite; }
+  .seal-wheel[data-turning=true] {
+    animation: stone-turn var(--lock-time) cubic-bezier(.22,.38,.48,1);
+  }
+  .study-room[data-response=unlock] .rune-dial { animation: runes-align 560ms var(--lock-time) ease-in-out; }
+  .study-room[data-response=unlock] .dial-runes { animation-duration: 1.8s; animation-delay: calc(var(--band) * -.6s); }
+  .seal-vault { animation: socket-light 170ms var(--lock-time) ease-out both; }
+  .stone-door { animation: door-open 155ms var(--lock-time) ease-out both; }
+  .seal-swords { animation: swords-rise 175ms var(--lock-time) ease-out both; }
+}
+@keyframes rune-glow {
+  0%, 100% { opacity: var(--dim); }
+  50% { opacity: var(--lit); }
+}
+@keyframes runes-align {
+  0%, 100% { filter: none; }
+  /* Peak on the resolving chord, about 320 ms after the lock. */
+  57% { filter: brightness(1.35) drop-shadow(0 0 3px #ffd17a99); }
+}
+@keyframes stone-turn {
+  from { transform: rotate(var(--from-angle)); }
+  to { transform: rotate(var(--angle)); }
+}
+@keyframes socket-light {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(.5); }
+  30% { opacity: 1; box-shadow: 0 0 20px 4px #f8c46b; }
+  100% { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+}
+@keyframes door-open { from { transform: translateX(0); } }
+@keyframes swords-rise {
+  0% { opacity: 0; transform: scale(.65); }
+  65% { opacity: 1; transform: scale(1.09); }
+  100% { opacity: 1; transform: scale(1); }
+}

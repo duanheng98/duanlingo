@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRoundFeedback } from './useRoundFeedback.js'
-import { playGameSound } from '../services/gameSounds.js'
+import { gameSoundDuration, playGameSound } from '../services/gameSounds.js'
 
 vi.mock('../services/gameSounds.js', async importOriginal => ({
   ...await importOriginal(),
@@ -17,6 +17,26 @@ describe('round feedback', () => {
     vi.clearAllMocks()
   })
   afterEach(() => vi.useRealTimers())
+
+  it('starts the seal with recovered audio and finishes the mechanism before pronunciation', async () => {
+    const { promise, resolve } = Promise.withResolvers()
+    playGameSound.mockReturnValueOnce(promise)
+    const { result } = renderHook(useRoundFeedback)
+    const onCueStart = vi.fn()
+    const advance = vi.fn()
+    const speakFn = vi.fn()
+    act(() => result.current.answer({ ...turn, sound: 'queueReview', onCueStart, speakFn }, advance))
+    await tick(55)
+    expect(onCueStart).not.toHaveBeenCalled()
+    resolve(true)
+    await tick(gameSoundDuration('queueReview') - 1)
+    expect(onCueStart).toHaveBeenCalledOnce()
+    expect(speakFn).not.toHaveBeenCalled()
+    expect(advance).not.toHaveBeenCalled()
+    await tick(1)
+    expect(speakFn).toHaveBeenCalledOnce()
+    expect(advance).toHaveBeenCalledOnce()
+  })
 
   it.each([
     [true, 'correct', 120, 600],

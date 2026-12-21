@@ -78,6 +78,20 @@ const holdNextPronunciation = () => {
 }
 
 const answerReverse = () => click(bread.english)
+const expectWordProgress = (completed, total) => {
+  const seal = screen.getByRole('progressbar', { name: 'Word progress' })
+  expect(seal).toHaveAttribute('aria-valuenow', String(completed))
+  expect(seal).toHaveAttribute('aria-valuemax', String(total))
+}
+const expectRuneTurn = (from, to) => {
+  const seal = screen.getByRole('progressbar', { name: 'Word progress' })
+  // The key must travel with the inscriptions for the entire sweep.
+  const dial = seal.querySelector('.seal-wheel > svg.rune-dial')
+  expect(dial).toContainElement(seal.querySelector('.seal-key'))
+  expect(dial).toContainElement(seal.querySelector('.dial-runes'))
+  expect(seal.style.getPropertyValue('--from-angle')).toBe(`${from}deg`)
+  expect(seal.style.getPropertyValue('--angle')).toBe(`${to}deg`)
+}
 
 const answerSpelling = (value = bread.german) => {
   const input = screen.getByRole('textbox', { name: /German/ })
@@ -102,7 +116,8 @@ const answerTask = async () => {
     task = screen.queryByText('Listening Challenge') ? 'listening' : 'reverseSelect'
     click(bread.english)
   }
-  await advance(task === 'listening' ? 400 : 600)
+  await advance(400)
+  if (task !== 'listening' || lastSavedWord().pendingDefense) await advance(200)
   return task
 }
 
@@ -152,6 +167,8 @@ describe('game progress', () => {
     click(/Learning Mode/)
     answerReverse()
     answerReverse()
+    expect(screen.getByText('das Brot queued for Word Defense.')).toBeInTheDocument()
+    expect(document.querySelectorAll('.seal-swords')).toHaveLength(1)
     await advance(599)
     expect(screen.queryByText('Session Complete!')).not.toBeInTheDocument()
     await advance(1)
@@ -160,8 +177,52 @@ describe('game progress', () => {
     expect(speak).toHaveBeenCalledOnce()
     expect(lastSavedWord()).toMatchObject({ status: 1, pendingDefense: 'learning', successStreak: 0, lastReviewed: 0 })
     expect(screen.getByText('Queued')).toBeInTheDocument()
+    expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
   })
 
+  it('restores each word’s own dial angle on alternating turns and holds on a miss', async () => {
+    const house = { ...bread, id: 2, german: 'das Haus', english: 'house',
+      learningProgress: { ...bread.learningProgress, reverseSelect: 0 } }
+    snapshot('a', { a: { ...german, words: [bread, house] } })
+    click(/Learning Mode/)
+    for (let turn = 0; turn < 2; turn++) {
+      const correct = Boolean(screen.queryByRole('heading', { name: house.german }))
+      expectWordProgress(correct ? 6 : 7, 8)
+      click(house.english)
+      expectWordProgress(7, 8)
+      expectRuneTurn(correct ? -210 : -105, -105)
+      expect(document.querySelector('.seal-wheel')).toHaveAttribute('data-turning', String(correct))
+      expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
+      await advance(correct ? 600 : 1500)
+    }
+    expectWordProgress(7, 8)
+    expectRuneTurn(-105, -105)
+    expect(document.querySelector('.seal-wheel')).toHaveAttribute('data-turning', 'false')
+  })
+
+  it('only opens the stone seal on the answer that adds the word to the queue', async ({ onTestFinished }) => {
+    const play = vi.spyOn(gameSounds, 'playGameSound').mockReturnValue(true)
+    onTestFinished(() => play.mockRestore())
+    const word = { ...bread, learningProgress: { select: 3, reverseSelect: 0, listening: 3 } }
+    snapshot('a', { a: { ...german, words: [word] } })
+    click(/Learning Mode/)
+    answerReverse()
+    expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
+    expect(play).toHaveBeenCalledExactlyOnceWith('correct', 1)
+    await advance(600)
+    answerReverse()
+    answerReverse()
+    expect(play.mock.calls).toEqual([['correct', 1], ['queueLearning', 2]])
+    expectWordProgress(8, 8)
+    expectRuneTurn(-105, 0)
+    expect(document.querySelectorAll('.stone-door')).toHaveLength(2)
+    await advance(0)
+    expect(lastSavedWord()).toMatchObject({ status: 1, pendingDefense: 'learning' })
+    click('Exit session')
+    await advance(1500)
+    expect(speak).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.study-seal')).not.toBeInTheDocument()
+  })
 
   it('lets the next question accept an answer while the Word Defense notice is visible', async () => {
     const words = [bread, { ...bread, id: 2, german: 'das Haus', english: 'house' }]
@@ -175,6 +236,8 @@ describe('game progress', () => {
     const second = currentWord()
     expect(second.id).not.toBe(first.id)
     click(second.english)
+    expect(screen.queryByText('→ Word Defense')).not.toBeInTheDocument()
+    expect(screen.getByText(second.german + ' queued for Word Defense.')).toBeInTheDocument()
     await advance(600)
     expect(screen.getByText('2/2 correct')).toBeInTheDocument()
     expect(screen.getByText('Exercises complete (2)')).toBeInTheDocument()
@@ -239,6 +302,8 @@ describe('game progress', () => {
       snapshot('a', { a: { ...german, words, defense: { review: ids } } })
       click(/Review Mode/)
       answerSpelling()
+      expect(screen.getByText('das Brot queued for Word Defense.')).toBeInTheDocument()
+      expect(document.querySelector('.seal-swords')).toBeInTheDocument()
       await advance(600)
       expect(screen.queryByText('MASTERED!')).not.toBeInTheDocument()
       expect(lastSavedWord()).toMatchObject({ status: 3, pendingDefense: 'review', successStreak: 2, lastReviewed })
@@ -486,8 +551,15 @@ describe('game progress', () => {
     click(bread.english)
     await advance(900)
     expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
+    expectWordProgress(7, 8)
+    expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
     expect(prompt.cancel).not.toHaveBeenCalled()
     await prompt.end()
+    expectWordProgress(8, 8)
+    expect(document.querySelector('.seal-swords')).toBeInTheDocument()
+    await advance(599)
+    expect(screen.queryByText('Session Complete!')).not.toBeInTheDocument()
+    await advance(1)
     expect(screen.getByText('Session Complete!')).toBeInTheDocument()
     expect(speak).toHaveBeenCalledOnce()
   })
@@ -620,13 +692,20 @@ describe('game progress', () => {
   it('shows a live combo and a perfect result without adding delays to a three-question review', async () => {
     snapshot('a', { a: { ...german, words: [{ ...bread, status: 3 }] } })
     click(/Review Mode/)
+    expectWordProgress(0, 3)
     answerReverse()
+    expectWordProgress(1, 3)
+    expectRuneTurn(-390, -260)
     await advance(600)
     click(bread.english)
     await advance(399)
+    expectWordProgress(2, 3)
+    expectRuneTurn(-260, -130)
     expect(screen.getByText('Listening Challenge')).toBeInTheDocument()
     await advance(1)
     answerSpelling()
+    expectWordProgress(3, 3)
+    expectRuneTurn(-130, 0)
     expect(screen.getByText('3 Combo')).toBeInTheDocument()
     await advance(600)
     expect(screen.getByText('Perfect!')).toBeInTheDocument()
@@ -667,8 +746,9 @@ describe('game progress', () => {
     click(/Learning Mode/)
     await answerTask()
     await answerTask()
+    await advance(gameSounds.gameSoundDuration('queueLearning') - 600)
     expect(gameSounds.getSoundSettings()).toMatchObject({ enabled: true, volume: 40 })
-    expect(play.mock.calls.map(([cue]) => cue)).toEqual(['correct', 'promoted', 'perfect'])
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual(['correct', 'queueLearning', 'perfect'])
     expect(stop).not.toHaveBeenCalled()
   })
 
@@ -698,6 +778,7 @@ describe('game progress', () => {
         const turns = screen.getByRole('progressbar', { name: 'Remaining turns for this word' })
         expect(turns).toHaveAttribute('aria-valuemax', '3')
         expect(turns).toHaveAttribute('aria-valuenow', String(remaining))
+        expectWordProgress(tasks.length, 8)
         tasks.push(await answerTask())
       }
       expect(screen.getByText('Retained (1)')).toBeInTheDocument()
@@ -842,6 +923,7 @@ describe('game progress', () => {
     click(/Learning Mode/)
     snapshot('a', { a: { ...german, words: [{ ...bread, isDeleted: true }] } })
     answerReverse()
+    expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
     await advance(4000)
 
     expect(cloud.setDoc).not.toHaveBeenCalled()
@@ -858,6 +940,7 @@ describe('game progress', () => {
     }
     snapshot('a', { a: { ...german, words: [completed] } })
     answerSpelling()
+    expect(document.querySelector('.seal-swords')).not.toBeInTheDocument()
     await advance(1500)
     expect(cloud.setDoc).not.toHaveBeenCalled()
     expect(screen.getByText('Session Complete!')).toBeInTheDocument()
