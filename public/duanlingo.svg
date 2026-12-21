@@ -1,6 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DuanLingo">
-  <rect width="64" height="64" rx="16" fill="#4f46e5"/>
-  <path d="M15 17h13c5 0 9 4 9 9v24c-2-3-5-5-9-5H15V17Z" fill="#fff"/>
-  <path d="M49 17H36c-5 0-9 4-9 9v24c2-3 5-5 9-5h13V17Z" fill="#c7d2fe"/>
-  <path d="M32 24v25" stroke="#312e81" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="sun" x2=".7" y2="1">
+      <stop stop-color="#b6792c"/><stop offset=".38" stop-color="#fff5b4"/><stop offset=".7" stop-color="#ebad44"/><stop offset="1" stop-color="#b8721e"/>
+    </linearGradient>
+  </defs>
+  <circle cx="50" cy="50" r="48" stroke="url(#sun)" stroke-width="3" fill="#09172b"/>
+  <path d="M26 88Q46 79 42 70Q28 72 30 65L29 62 32 60 28 59 29 55 23 54 32 40 31 37 37 27 64 19Q86 39 68 57Q59 70 84 80Q58 105 26 88" fill="#1e3d56" stroke="url(#sun)" stroke-width="2.2"/>
+  <path d="M41 79 60 53 60 72 77 84 51 86 55 74 35 89 33 87 M65 48Q71 39 74 47Q73 54 67 56 M35 37Q39 33 51 39L39 49Z" fill="#0d1d30"/>
+  <path d="m33 40 10 2-8 1M45 68l15-9-13 11M32 36l-2-8 12-6 10-7-7 12z" fill="#b88744"/>
+  <g fill="url(#sun)">
+    <path d="M26 32Q39 11 73 32Q47 15 26 35"/>
+    <path d="M25 35Q16 33 16 24Q24 25 25 35M30 30Q22 25 25 15Q34 20 30 30M35 26Q33 15 43 11Q46 20 35 26M46 23Q53 12 63 15Q57 24 46 23M57 25Q69 16 78 24Q71 30 57 25M68 29Q81 26 86 36Q74 37 68 29M37 26Q46 26 51 35Q41 35 37 26M51 25Q63 27 65 37Q55 35 51 25M64 29Q74 32 77 41Q68 39 64 29"/>
+  </g>
 </svg>

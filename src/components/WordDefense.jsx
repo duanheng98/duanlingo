@@ -34,12 +34,11 @@ const Countdown = ({ onStart }) => {
         <div key={number} className="wd-beat">
           <div className="wd-ripple" />
           <b className={!number ? 'wd-go' : ''}>{number || 'GO!'}</b>
-          {Array.from({ length: 10 }, (_, i) => <i key={i} style={{ '--angle': i * 36 + 'deg' }} />)}
+          {Array.from({ length: 6 }, (_, i) => <i key={i} style={{ '--angle': i * 60 + 'deg' }} />)}
         </div>
       </div>
-      <strong>Match a cannon to a monster.</strong>
-      <span>Tap in either order or drag to fire.</span>
-      <span>Wrong match or breach? That word stays.</span>
+      <strong>Tap or drag to match.</strong>
+      <span>Missed words stay in the queue.</span>
     </div>
   )
 }

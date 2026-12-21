@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200" stroke="#f3c878" fill="none">
+  <circle r="98" stroke-width=".6"/>
+  <circle r="77" stroke-width=".6"/>
+  <defs>
+    <g id="quarter" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0-94 4-87 0-80-4-87Z" fill="#f3c878"/>
+      <path d="M29-76 25-87 33-85 28-80 35-78M58-58 66-66M61-65 63-63 66-61M75-32 84-36 82-29 89-28" stroke-width="1.6"/>
+    </g>
+  </defs>
+  <use href="#quarter"/>
+  <use href="#quarter" transform="rotate(90)"/>
+  <use href="#quarter" transform="rotate(180)"/>
+  <use href="#quarter" transform="rotate(270)"/>
+</svg>

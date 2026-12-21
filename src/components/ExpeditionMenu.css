@@ -1,0 +1,142 @@
+.expedition {
+  position: relative; isolation: isolate; height: 100%; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #b6a17050 transparent;
+  background: var(--ink);
+  color: var(--paper); container-type: inline-size;
+}
+.temple-hero { position: relative; isolation: isolate; text-align: center; padding-bottom: 12px; }
+.temple-vista {
+  position: absolute; z-index: -1; overflow: hidden; width: 100%; left: 0; top: 0;
+  height: min(63cqw,305px); pointer-events: none; mask-image: linear-gradient(black 74%, transparent);
+}
+.temple-vista > svg { width: 100%; height: 100%; display: block; }
+.temple-toolbar {
+  padding: 12px 15px 0; display: flex; align-items: center; gap: 7px; position: relative;
+}
+.temple-toolbar > :first-child { margin-right: auto; }
+.temple-toolbar button { min-height: 42px; }
+.temple-toolbar > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: #ffe4a8;
+  font-size: 13px; font-weight: 650;
+  background: #091424a6;
+  border-radius: 9px;
+}
+.temple-toolbar .temple-switch { text-align: left; padding: 4px 12px 4px 9px; line-height: 1.3; }
+.temple-switch > span:first-child { font-size: 20px; }
+.temple-login { padding: 6px 13px; }
+.temple-toolbar .temple-profile { max-width: 48%; padding: 4px; }
+.temple-profile img { width: 32px; height: 32px; background: #f7ddb3; border-radius: 6px; object-fit: cover; }
+.temple-title {
+  color: #ffe5ad; margin-top: calc(min(46cqw,224px) - 56px);
+  font: bold clamp(26px,7.3cqw,34px)/1.2 var(--display); letter-spacing: .025em;
+}
+.temple-content { padding: 0 clamp(12px,4cqw,22px) max(30px,env(safe-area-inset-bottom)); }
+.library-brand { width: 36px; }
+.temple-library .temple-vista { height: min(74cqw,355px); }
+.temple-library .temple-title { margin-top: calc(min(55cqw,260px) - 55px); }
+.temple-library .temple-hero { padding-bottom: 26px; }
+.temple-library .temple-content { display: grid; gap: 13px; grid-template-columns: minmax(0,1fr); }
+.relic-panel {
+  position: relative; isolation: isolate; background: #102135e8;
+  border-radius: 17px; border: 1px solid #98b3c638;
+}
+.open-tablet { padding: 18px 48px 18px 17px; width: 100%; display: flex; align-items: center; gap: 15px; text-align: left; }
+.deck-seal {
+  display: grid; place-items: center; width: 13cqw; aspect-ratio: 1;
+  background: #071526b3; border-radius: 50%; font-size: 6.5cqw;
+}
+.deck-caption { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.deck-language { text-transform: uppercase; font-size: 10px; font-weight: 700; color: var(--gold); letter-spacing: .12em; }
+.deck-name { font: 700 21px/1.2 var(--display); color: var(--paper); overflow-wrap: anywhere; }
+.deck-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; color: #c8d6e5; font-size: 12px; }
+.deck-counts span:last-child { display: inline-flex; gap: 4px; align-items: center; color: #ffda87; }
+.inscribed-rail { margin-top: 4px; height: 3px; background: #2b3f52; border-radius: 8px; }
+.inscribed-rail i { display: block; border-radius: inherit; background: var(--gold); height: 100%; }
+.delete-tablet, .tablet-arrow { position: absolute; right: 4px; top: 4px; width: 44px; height: 44px; display: grid; place-items: center; color: #a4b0bf; }
+.delete-tablet:hover { color: #ff8e86; }
+.tablet-arrow { padding: 11px; top: auto; bottom: 12px; color: var(--gold); }
+.create-tablet {
+  min-height: 56px; padding: 10px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: #101e319c; border-radius: 14px; border: 1px dashed #cda86d85; color: var(--gold); font-weight: 680; font-size: 14px;
+}
+.temple-path { display: grid; gap: 14px; margin: 4px 0 20px; }
+.path-card {
+  --accent: var(--jade); overflow: hidden; background: #102c37; border-color: #244350;
+}
+.path-card[data-mode=review] { --accent: #ffcf7d; background: #292831; border-color: #453e3b; }
+.path-card[data-mode=hell] { --accent: #ffa08b; background: #2b202c; border-color: #493038; }
+.path-main {
+  width: 100%; min-height: 100px; padding: 14px 18px; display: flex;
+  gap: 18px; align-items: center; text-align: left;
+}
+.path-main:disabled .path-relic, .path-main:disabled .path-name, .path-main:disabled .path-arrow { filter: saturate(.35); opacity: .58; }
+.path-main:focus-visible { outline-offset: -4px; border-radius: inherit; }
+.path-relic { width: min(16cqw,70px); aspect-ratio: 1; flex: none; }
+.path-relic svg { width: 100%; height: 100%; transition: transform .22s ease-out; }
+.path-name { display: block; font: bold clamp(20px,5.5cqw,24px)/1.22 var(--display); color: var(--paper); }
+.path-text { min-width: 0; flex: 1; }
+.path-arrow { flex: none; color: var(--accent); }
+.gate-meter {
+  display: flex; gap: 8px; align-items: center; color: var(--accent); margin-top: 11px;
+  max-width: 227px; font-size: 12px; line-height: 1.3; font-variant-numeric: tabular-nums;
+}
+.gate-runes { flex: 1; display: flex; justify-content: space-between; align-items: center; }
+.gate-runes span { color: #64707a; width: min(2.5cqw,11px); }
+.gate-runes [data-lit=true] { color: var(--accent); }
+.gate-ready {
+  display: flex; align-items: center; justify-content: center; gap: 8px; position: relative;
+  width: calc(100% - 24px); margin: 0 12px 12px; border-radius: 9px; overflow: hidden;
+  min-height: 46px; font-size: 15px; font-weight: 700; color: #362009;
+  background: var(--gold);
+}
+.temple-tools { scroll-margin-block: 14px; }
+.tool-buttons { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.tool-buttons button {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 55px;
+  background: #14253ad9; border-radius: 13px; font-size: 14px; font-weight: 620;
+  color: #e1e9f2; border: 1px solid #a3bfd42b;
+}
+.tool-buttons button > svg:first-child { color: var(--gold); }
+.tool-buttons button > svg:last-child { color: var(--quiet); }
+.tool-buttons [aria-expanded=true] { background: #1b3347; border-color: #f3c87880; }
+.tool-buttons [aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.collection-panel, .arcade-list { background: #101f32; margin-top: 12px; border-radius: 13px; }
+.collection-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; padding: 7px 6px; }
+.collection-grid button { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; font-size: 11px; color: #becbdc; }
+.collection-grid button:not(:nth-child(3n+1)) { border-left: 1px solid #c8ac7538; }
+.collection-grid span { display: flex; align-items: center; gap: 6px; color: #ffebc1; font-size: 18px; font-weight: 700; }
+.collection-grid button:nth-child(2) svg, .collection-grid button:nth-child(3) svg { color: var(--jade); }
+.collection-grid button:nth-child(4) svg, .collection-grid button:nth-child(5) svg { color: var(--gold); }
+.collection-grid button:nth-child(6) svg { color: #ff896a; }
+.open-collection {
+  border-top: 1px solid #d5b96c45; display: flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 46px; font-weight: 600; font-size: 14px; color: var(--gold); width: calc(100% - 14px); margin: 0 7px 4px;
+}
+.arcade-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 5px; }
+.arcade-list button {
+  display: flex; gap: 10px; align-items: center; font-weight: 620; font-size: 13px; padding: 9px 13px; min-height: 51px;
+  border-radius: 8px;
+}
+.arcade-list button:last-child { grid-column: span 2; justify-content: center; }
+.arcade-list svg { color: var(--gold); }
+.arcade-list button:disabled { opacity: .5; }
+.empty-collection { padding: 22px; text-align: center; margin-bottom: 14px; }
+.empty-collection h3 { font: bold 20px var(--display); }
+.empty-collection button { margin-top: 16px; }
+@media (hover: hover) {
+  .path-main:hover:enabled .path-relic svg { transform: translateY(-2px) rotate(-5deg); }
+  .deck-tablet:hover, .create-tablet:hover, .tool-buttons button:hover { border-color: var(--gold); }
+  .collection-grid button:hover, .open-collection:hover, .arcade-list button:enabled:hover { background: #ffdc8120; }
+}
+@container (width < 365px) {
+  .path-main { gap: 10px; padding-inline: 8px; min-height: 88px; }
+  .path-arrow { width: 18px; }
+  .gate-meter { font-size: 11px; gap: 5px; }
+  .tool-buttons button { gap: 5px; font-size: 13px; }
+  .temple-toolbar { padding-inline: 11px; gap: 5px; }
+  .temple-toolbar > button { font-size: 12px; }
+  .open-tablet { gap: 10px; padding-left: 12px; }
+  .deck-language { font-size: 9px; }
+  .deck-counts { font-size: 10px; gap: 5px; }
+  .arcade-list button { gap: 6px; padding: 8px; }
+}

@@ -61,7 +61,7 @@ export const TranslationGame = ({
           )}
         </div>
       )}
-      <div className="grid grid-cols-1 gap-3 w-full max-w-md">
+      <div className="answer-tablets grid grid-cols-1 gap-3 w-full max-w-md">
         {options.map(option => {
           let colors = reverse ? 'bg-white border-slate-100 hover:border-purple-400 hover:bg-purple-50'
             : 'bg-white border-slate-100 hover:border-blue-400 hover:bg-blue-50'

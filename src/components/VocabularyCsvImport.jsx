@@ -92,18 +92,12 @@ export const VocabularyCsvImport = ({ language, onImport }) => {
   const hasBlockingErrors = Boolean(preview?.errors.length)
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-xs font-bold text-slate-700">Import the current vocabulary format</p>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-            CSV columns: {VOCABULARY_CSV_HEADERS.join(', ')}
-          </p>
-        </div>
+    <div>
+      <div className="flex items-start gap-3">
         <label
           htmlFor={inputId}
           aria-disabled={isReading || isImporting}
-          className={`inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50 ${(isReading || isImporting) ? 'pointer-events-none opacity-60' : ''}`}
+          className={`inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50 ${(isReading || isImporting) ? 'pointer-events-none opacity-60' : ''}`}
         >
           {isReading
             ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
@@ -119,6 +113,10 @@ export const VocabularyCsvImport = ({ language, onImport }) => {
           onChange={event => void selectFile(event)}
           className="sr-only"
         />
+        <details className="ml-auto min-w-0 text-right text-xs text-slate-500">
+          <summary className="cursor-pointer py-3.5 text-slate-600">Format</summary>
+          <p className="break-words">CSV columns: {VOCABULARY_CSV_HEADERS.join(', ')}</p>
+        </details>
       </div>
 
       {preview && (

@@ -50,7 +50,7 @@ import { collectDefenseWord, defenseWords, DEFENSE_BATCH_SIZE } from './domain/d
 import { dayKey } from './domain/studyCalendar.js';
 import { recordDefenseResult, recordStudyAnswer } from './domain/studyStatistics.js';
 import { useStudyTimer } from './hooks/useStudyTimer.js';
-import { ProgressCard, Statistics } from './components/Statistics.jsx';
+import { Statistics } from './components/Statistics.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
@@ -58,39 +58,31 @@ import { primeSpeech, speak } from './services/speech.js';
 import { beginGameSounds, playGameSound } from './services/gameSounds.js';
 import { useRoundFeedback } from './hooks/useRoundFeedback.js';
 import { ComboBadge } from './components/ComboBadge.jsx';
-import { SoundSettings } from './components/SoundSettings.jsx';
+import { Dashboard, DeckLibrary } from './components/ExpeditionMenu.jsx';
+import { SUPPORTED_LANGUAGES } from './domain/languages.js';
+import { Cipher, Rune } from './components/AncientMotifs.jsx';
+import './temple.css';
 import { 
-  BookOpen, 
   Swords,
   Gamepad2, 
-  Clock, 
   Heart, 
   Trophy, 
   ArrowRight, 
   RotateCcw, 
   CheckCircle, 
   XCircle, 
-  Languages, 
-  Brain, 
-  Grid2X2, 
   Star, 
-  TrendingDown, 
   Trash2, 
   Volume2, 
-  ListChecks, 
   Loader2, 
   Pencil, 
   Plus, 
   Headphones, 
-  Keyboard, 
   Flame, 
   Skull, 
-  CircleDashed, 
   Search, 
   Sparkles,
   Move,
-  Shuffle,
-  VolumeX
 } from 'lucide-react';
 
 // --- FIREBASE CONFIGURATION ---
@@ -327,8 +319,9 @@ const StudyCardPreview = ({ card, onReady, langCode }) => {
     useEffect(() => () => pronunciation.current?.cancel?.(), []);
     return (
         <div className="flex h-full w-full overflow-y-auto p-4 animate-in fade-in zoom-in duration-300 sm:p-6">
-            <div className="m-auto w-full max-w-sm rounded-2xl border-2 border-indigo-100 bg-white px-5 py-6 text-center shadow-xl sm:p-8">
-                <span className="inline-flex rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-indigo-700">New Word</span>
+            <div className="new-inscription relic-window m-auto w-full max-w-sm bg-white px-5 py-6 text-center sm:p-8">
+                <div className="inscription-symbol"><Cipher /><Rune index={3} /></div>
+                <span className="text-sm font-bold text-indigo-600">New Word</span>
                 <h2 lang={langCode} className="mt-3 break-words text-3xl font-bold leading-tight text-slate-800 sm:text-4xl">{card.german}</h2>
                 <div className="mt-1 grid min-h-11 grid-cols-[2.75rem_auto_2.75rem] items-center justify-center">
                     <span className="col-start-2 text-sm italic text-slate-500">
@@ -454,6 +447,18 @@ const SessionSentenceBuilder = ({ card, onAnswer, feedbackState }) => {
   );
 };
 
+const SpellingKeys = ({ characters, setInput }) => (
+  <div className="spelling-keys flex flex-wrap justify-center gap-1 mb-6">
+    {characters.map(char => (
+      <button type="button" aria-label={`Insert ${char}`} key={char}
+        onClick={() => setInput(prev => prev + char)}
+        className="min-w-11 min-h-11 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 font-medium">
+        {char}
+      </button>
+    ))}
+  </div>
+);
+
 const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
   const [input, setInput] = useState('');
   const specialCharacters = getSpecialCharacters(targetLanguage);
@@ -468,7 +473,7 @@ const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
   return (
     <div className="flex flex-col items-center w-full question-enter">
       <div className="text-sm uppercase text-teal-500 font-bold mb-2 tracking-wider">Spelling</div>
-      <h2 className="text-2xl font-bold text-slate-800 mb-6 italic">"{card.english}"</h2>
+      <h2 className="text-2xl font-bold text-slate-800 mb-6">{card.english}</h2>
       
       <div className="relative w-full max-w-md">
           <input 
@@ -483,7 +488,7 @@ const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
                 feedbackState === 'wrong' ? 'answer-wrong border-red-500 bg-red-50 text-red-700' :
                 'border-slate-200 focus:border-teal-500'
             }`}
-            placeholder={card.partOfSpeech === 'noun' ? `Type article + noun in ${targetLanguage}...` : `Type in ${targetLanguage}...`}
+            placeholder={card.partOfSpeech === 'noun' ? `${targetLanguage} article + noun` : `Type in ${targetLanguage}`}
           />
           {feedbackState && (
               <div className={`absolute right-4 top-4 ${feedbackState === 'correct' ? 'text-green-500' : 'text-red-500'}`}>
@@ -499,7 +504,7 @@ const SpellingGame = ({ card, onAnswer, feedbackState, targetLanguage }) => {
       )}
       
       {!feedbackState && (
-          <div className="flex flex-wrap justify-center gap-2 mb-6">{specialCharacters.map(char => (<button type="button" aria-label={`Insert ${char}`} key={char} onClick={() => setInput(prev => prev + char)} className="min-w-11 min-h-11 bg-white border shadow-sm rounded hover:bg-slate-50 font-medium">{char}</button>))}</div>
+          <SpellingKeys characters={specialCharacters} setInput={setInput} />
       )}
 
       {!feedbackState && (
@@ -727,15 +732,15 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
         targetLanguage={targetLanguage}
       >
         <div className="flex h-full flex-col items-center overflow-y-auto bg-slate-50 p-5">
-            <div className="question-enter my-auto w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-xl">
-                <div className="mx-auto mb-3 grid size-16 place-items-center rounded-2xl bg-amber-50 text-amber-500">
+            <div className="relic-window session-recap question-enter my-auto w-full max-w-md bg-white p-6 text-center">
+                <div className="inscription-symbol">
+                  <Cipher />
                   <Trophy className="size-9" />
                 </div>
-                <h2 className="text-2xl font-bold text-slate-800 mb-2">Session Complete!</h2>
+                <h2 className="session-title mb-2">Session Complete!</h2>
                 {mode !== 'hell' && (
                   <div className="mt-2 text-xs">
                     <p className="font-bold text-indigo-600">Word Defense · {Math.min(queue.length, DEFENSE_BATCH_SIZE)}/{DEFENSE_BATCH_SIZE} words</p>
-                    <p className="mt-1 text-slate-500">Win all 3 waves to advance each word you defend without a miss.</p>
                   </div>
                 )}
                 {total > 0 && (
@@ -819,14 +824,14 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   }
 
   return (
-    <div className="flex flex-col h-full bg-slate-100 relative">
-       <div className="z-10 flex min-h-16 shrink-0 items-center gap-1 bg-white px-3 shadow-sm">
+    <div data-response={feedbackState} className="study-room flex flex-col h-full relative">
+       <div className="study-header z-10 flex min-h-16 shrink-0 items-center gap-1 bg-white px-3 shadow-sm">
           <button type="button" aria-label="Exit session" onClick={onComplete} className="grid size-11 shrink-0 place-items-center text-slate-500 hover:text-slate-700"><XCircle className="size-6"/></button>
           <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
             {notice ? <DefenseNotice key={notice.id} word={notice} langCode={langCode} /> : (
               <>
                 {mode === 'hell' && <Flame className="size-5 text-red-500" />}
-                <span className="text-center text-xs font-bold uppercase tracking-wide text-slate-700 sm:text-sm">{mode === 'hell' ? 'Hell Training' : `${mode} Session`}</span>
+                <span className="session-name">{mode === 'hell' ? 'Hell Training' : mode}</span>
               </>
             )}
           </div>
@@ -835,8 +840,10 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
        {mode !== 'hell' && (
          <>
            <div role="progressbar" aria-label="Remaining turns for this word" aria-valuemin={0}
-             aria-valuemax={SESSION_APPEARANCE_LIMIT} aria-valuenow={remainingTurns} className="h-1 bg-slate-200 w-full">
-             <div className="h-full bg-indigo-500 transition-all duration-300" style={{ width: `${remainingTurns / SESSION_APPEARANCE_LIMIT * 100}%` }} />
+             aria-valuemax={SESSION_APPEARANCE_LIMIT} aria-valuenow={remainingTurns} className="turn-seals">
+             {Array.from({ length: SESSION_APPEARANCE_LIMIT }, (_, index) =>
+               <span key={index} data-lit={index < remainingTurns} />
+             )}
            </div>
            <div role="status" aria-live="polite" className="sr-only">
              {feedbackState === 'correct' ? 'Correct answer.' : feedbackState === 'wrong'
@@ -844,8 +851,9 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
            </div>
          </>
        )}
-       <div className="relative flex flex-1 flex-col items-center justify-center-safe overflow-y-auto p-5">
-           {currentCard.isNigate && mode !== 'hell' && (<div className="absolute top-4 right-4 flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 px-2 py-1 rounded-full"><Skull className="w-3 h-3" /> NIGATE</div>)}
+       <div className="study-puzzle relative flex flex-1 flex-col items-center justify-center-safe overflow-y-auto p-5">
+           <div className="puzzle-seal" aria-hidden="true"><Cipher /></div>
+           {currentCard.isNigate && mode !== 'hell' && (<div className="nigate-marker flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 px-2 py-1 rounded-full"><Skull className="w-3 h-3" /> NIGATE</div>)}
            {activeTask === 'sentence' && (
                <SessionSentenceBuilder 
                    key={currentCard.id + 'sen' + sessionStep} 
@@ -893,8 +901,9 @@ const ArcadeConfig = ({ onStart, title, onBack, vocabList, minimumWords = 1, cou
       : `${starredCount} words`;
 
     return (
-      <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-gradient-to-br from-indigo-50 to-blue-50">
-        <div className="bg-white p-8 rounded-2xl shadow-lg max-w-sm w-full animate-in zoom-in">
+      <div className="flex flex-col items-center h-full overflow-y-auto p-6 text-center">
+        <div className="relic-window bg-white p-6 max-w-sm w-full my-auto">
+           <div className="inscription-symbol"><Cipher /><Gamepad2 /></div>
            <h2 className="text-2xl font-bold text-slate-800 mb-6">{title} Settings</h2>
            <div className="space-y-4 mb-8">
              <button disabled={availableCount < minimumWords} onClick={() => setGameMode('mix')} className={`w-full p-4 rounded-xl border-2 flex items-center justify-between disabled:cursor-not-allowed disabled:opacity-50 ${gameMode === 'mix' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-200'}`}>
@@ -1008,7 +1017,7 @@ const ArcadeChoiceRound = ({ gameType, vocabList, langCode, targetLanguage, onSu
               <div role="status" className="h-8 text-sm font-bold text-red-600">{feedback?.timeout && 'Time’s up!'}</div>
             </>
           )}
-          <div className="grid w-full grid-cols-1 gap-3">
+          <div className="answer-tablets grid w-full grid-cols-1 gap-3">
             {options.map(option => {
               let style = 'border-slate-100 bg-white text-slate-700 hover:bg-indigo-50';
               if (feedback) {
@@ -1208,7 +1217,7 @@ const MemoryMatchGame = ({ onBack, vocabList }) => {
                 className="relative cursor-pointer aspect-square perspective-1000 group disabled:cursor-default"
               >
                 <div className={`w-full h-full transition-all duration-300 transform style-preserve-3d ${isFlipped ? 'rotate-y-180' : ''}`} style={{ transformStyle: 'preserve-3d', transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)' }}>
-                  <div className="absolute inset-0 bg-indigo-600 rounded-lg shadow-sm backface-hidden flex items-center justify-center border-2 border-indigo-400"><Grid2X2 className="text-indigo-200 opacity-50 w-6 h-6" /></div>
+                  <div className="memory-seal absolute inset-0 shadow-sm backface-hidden flex items-center justify-center"><Cipher /><Rune index={5} /></div>
                   <div className={`absolute inset-0 bg-white rounded-lg shadow-md backface-hidden flex items-center justify-center p-1 text-center border-2 ${isMatched ? 'border-green-400 bg-green-50' : 'border-purple-200'}`} style={{ transform: 'rotateY(180deg)', backfaceVisibility: 'hidden' }}>
                     <span className={`text-xs sm:text-sm font-semibold break-words leading-tight ${isMatched ? 'text-green-700' : 'text-slate-700'}`}>{card.content}</span>
                   </div>
@@ -1346,13 +1355,13 @@ const ArcadeSpellingInput = ({ vocabList, onAnswer, targetLanguage }) => {
     return (
       <div className="question-enter flex flex-col items-center w-full">
         <div className="text-sm uppercase text-teal-500 font-bold mb-2 tracking-wider">Spelling</div>
-        <h2 className="text-2xl font-bold text-slate-800 mb-6 italic">"{card.english}"</h2>
+        <h2 className="text-2xl font-bold text-slate-800 mb-6">{card.english}</h2>
         <div className="relative w-full max-w-md">
-            <input autoFocus value={input} disabled={checked} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && !checked && input.trim() && check()} aria-label={card.partOfSpeech === 'noun' ? `Type the ${targetLanguage} article and noun` : `Type the ${targetLanguage} translation`} className={`w-full p-4 text-center text-xl border-2 rounded-xl outline-none mb-4 transition-all ${checked ? isCorrect ? 'answer-correct border-green-500 bg-green-50 text-green-700' : 'answer-wrong border-red-500 bg-red-50 text-red-700' : 'border-slate-200 focus:border-teal-500'}`} placeholder={card.partOfSpeech === 'noun' ? `Type article + noun in ${targetLanguage}...` : `Type in ${targetLanguage}...`} />
+            <input autoFocus value={input} disabled={checked} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && !checked && input.trim() && check()} aria-label={card.partOfSpeech === 'noun' ? `Type the ${targetLanguage} article and noun` : `Type the ${targetLanguage} translation`} className={`w-full p-4 text-center text-xl border-2 rounded-xl outline-none mb-4 transition-all ${checked ? isCorrect ? 'answer-correct border-green-500 bg-green-50 text-green-700' : 'answer-wrong border-red-500 bg-red-50 text-red-700' : 'border-slate-200 focus:border-teal-500'}`} placeholder={card.partOfSpeech === 'noun' ? `${targetLanguage} article + noun` : `Type in ${targetLanguage}`} />
             {checked && <div className={`absolute right-4 top-4 ${isCorrect ? 'text-green-500' : 'text-red-500'}`}>{isCorrect ? <CheckCircle className="w-6 h-6"/> : <XCircle className="w-6 h-6"/>}</div>}
         </div>
         {checked && !isCorrect && <div className="text-red-500 font-bold mb-4 animate-in fade-in">Correct: {card.german}</div>}
-        {!checked && <div className="flex flex-wrap justify-center gap-2 mb-6">{specialCharacters.map(char => (<button type="button" aria-label={`Insert ${char}`} key={char} onClick={() => setInput(prev => prev + char)} className="min-w-11 min-h-11 bg-white border shadow-sm rounded hover:bg-slate-50 font-medium">{char}</button>))}</div>}
+        {!checked && <SpellingKeys characters={specialCharacters} setInput={setInput} />}
         {!checked && <button onClick={check} disabled={!input.trim()} className="bg-teal-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-teal-700 transition-colors shadow-lg disabled:cursor-not-allowed disabled:opacity-50">Check</button>}
       </div>
     );
@@ -1550,7 +1559,7 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-50">
+    <div className="codex-view flex flex-col h-full bg-slate-50">
         <div className="p-4 bg-white shadow-sm sticky top-0 z-10 space-y-3">
             <div className="flex justify-between items-center">
                 <button onClick={onBack} className="text-slate-600 flex items-center gap-2 font-medium"><ArrowRight className="rotate-180 w-5 h-5"/> Back</button>
@@ -1564,7 +1573,7 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
                 <input 
                     aria-label={`Search ${targetLangLabel} vocabulary`}
                     className="w-full pl-9 pr-4 py-2 bg-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all" 
-                    placeholder={`Search ${targetLangLabel} vocabulary...`}
+                    placeholder="Search"
                     value={searchTerm}
                     onChange={e => setSearchTerm(e.target.value)}
                 />
@@ -1666,8 +1675,8 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
                             </div>
                         ) : (
                             <div className="flex justify-between items-start">
-                                <div className="flex-1 pr-8">
-                                    <div className="flex items-center gap-2 mb-1">
+                                <div className="min-w-0 flex-1 pr-12 break-words">
+                                    <div className="flex flex-wrap items-center gap-x-2 mb-1">
                                         <span lang={langCode} className="font-bold text-slate-800 text-lg break-words">{item.german}</span>
                                         <span className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">{getVocabularyTypeLabel(item)}</span>
                                         <button aria-label={`Play pronunciation for ${item.german}`} onClick={() => speak(item.german, langCode)} className="min-h-11 min-w-11 text-slate-500 hover:text-indigo-600 ml-1 flex items-center justify-center"><Volume2 className="w-4 h-4"/></button>
@@ -1701,384 +1710,6 @@ const VocabBrowser = ({ onBack, vocabList, onUpdateItem, onAddItem, onImportItem
               </div>
             )}
         </div>
-    </div>
-  );
-};
-
-// --- DASHBOARD (Strictly Defined Before App) ---
-// --- DASHBOARD (修改版：加入 Google 登入) ---
-const DefenseMeter = ({ count, label, onStart }) => {
-  if (count >= DEFENSE_BATCH_SIZE) return (
-    <button type="button" aria-label={`Start ${label} Word Defense`} onClick={onStart}
-      className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-xl bg-indigo-950 px-4 text-sm font-bold text-white">
-      <Swords className="size-4 text-amber-300" />Word Defense
-      <span className="ml-auto text-xs text-amber-300">{label} · Ready</span><ArrowRight className="size-4" />
-    </button>
-  );
-  return (
-    <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-slate-500">
-      <Swords className="size-3.5 text-indigo-500" /> Word Defense
-      <div aria-hidden="true" className="flex flex-1 gap-0.5">
-        {Array.from({ length: DEFENSE_BATCH_SIZE }, (_, index) => (
-          <div key={index} className={`h-1.5 flex-1 rounded-full ${index < count ? 'bg-indigo-500' : 'bg-slate-200'}`} />
-        ))}
-      </div>
-      <span>{count}/{DEFENSE_BATCH_SIZE}</span>
-    </div>
-  );
-};
-
-const Dashboard = ({ vocabList, statistics, onStatistics, defenseQueues, onStartMode, onOpenVocab, user, currentLanguage, onSwitchDeck, onLogin, onLogout }) => {
-  // 計算統計數據
-  const stats = {
-      new: vocabList.filter(i => i.status === STATUS.NEW && !i.isDeleted).length,
-      learning: vocabList.filter(i => i.status === STATUS.LEARNING && !i.isDeleted).length,
-      review: vocabList.filter(i => i.status === STATUS.REVIEW && !i.isDeleted).length,
-      drifting: vocabList.filter(i => i.status === STATUS.DRIFTING && !i.isDeleted).length,
-      mastered: vocabList.filter(i => i.status === STATUS.MASTERED && !i.isDeleted).length,
-      nigate: vocabList.filter(i => i.isNigate && !i.isDeleted).length
-  };
-  const totalWords = stats.new + stats.learning + stats.review + stats.drifting + stats.mastered;
-  const listeningClozeWords = getListeningClozeOptionCount(vocabList);
-
-  
-
-  // 取得目前語言的旗幟
-  const currentFlag = SUPPORTED_LANGUAGES.find(l => l.code === currentLanguage)?.flag || '🇩🇪';
-
-  return (
-      <div className="h-full overflow-y-auto bg-slate-50">
-          <div className="bg-indigo-700 px-4 pt-5 pb-10 sm:px-6 rounded-b-[2.5rem] shadow-xl text-white relative overflow-hidden">
-              <div className="absolute top-0 right-0 p-4 opacity-10"><Languages className="w-32 h-32" /></div>
-              
-              {/* Header Navigation */}
-              <div className="flex justify-between items-start relative z-10 mb-6">
-                  <div className="flex items-center gap-2 sm:gap-3">
-                      {/* Switch Deck Button */}
-                      <button 
-                        onClick={onSwitchDeck}
-                        className="bg-indigo-600/50 hover:bg-indigo-600 backdrop-blur-sm p-2 rounded-xl border border-indigo-500/50 transition-all flex flex-col items-center justify-center min-w-[50px]"
-                      >
-                         <span className="text-2xl leading-none mb-1">{currentFlag}</span>
-                         <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-200">Switch</span>
-                      </button>
-                      
-                      <div>
-                          <h1 className="text-xl font-extrabold tracking-tight min-[360px]:text-2xl">DuanLingo</h1>
-                          <p className="text-indigo-200 text-sm font-medium opacity-80">
-                            {currentLanguage || 'German'}
-                          </p>
-                      </div>
-                  </div>
-
-                  {/* User Profile / Login */}
-                  <div className="flex items-center gap-1">
-                      <SoundSettings />
-                      {user && !user.isAnonymous ? (
-                          <button type="button" aria-label="Switch account or log out" onClick={onLogout} className="group relative min-h-11 min-w-11 flex items-center justify-center">
-                              <img 
-                                src={user.photoURL || `https://api.dicebear.com/9.x/adventurer/svg?seed=${user.uid}`}
-                                alt="User"
-                                className="w-10 h-10 rounded-full border-2 border-white shadow-sm bg-indigo-100" 
-                              />
-                          </button>
-                      ) : (
-                          <button onClick={onLogin} className="bg-white text-indigo-700 hover:bg-indigo-50 text-xs px-4 py-2 rounded-full font-bold shadow-md transition-colors flex items-center gap-2">
-                              Login
-                          </button>
-                      )}
-                  </div>
-              </div>
-
-              {/* Stats Grid */}
-              <div className="mt-2 grid grid-cols-3 gap-2 relative z-10">
-                  <button onClick={() => onOpenVocab(`status-${STATUS.NEW}`)} className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center hover:bg-white/20 transition-colors"><div className="flex justify-center mb-1 text-indigo-200"><CircleDashed className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.new}</span><span className="text-[10px] uppercase tracking-wider opacity-70">New</span></button>
-                  <button onClick={() => onOpenVocab(`status-${STATUS.LEARNING}`)} className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center border border-indigo-400 hover:bg-white/20 transition-colors"><div className="flex justify-center mb-1 text-white"><BookOpen className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.learning}</span><span className="text-[10px] uppercase tracking-wider opacity-70">Learning</span></button>
-                  <button onClick={() => onOpenVocab(`status-${STATUS.REVIEW}`)} className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center hover:bg-white/20 transition-colors"><div className="flex justify-center mb-1 text-green-300"><CheckCircle className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.review}</span><span className="text-[10px] uppercase tracking-wider opacity-70">Short Term</span></button>
-                  <button onClick={() => onOpenVocab(`status-${STATUS.DRIFTING}`)} className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center hover:bg-white/20 transition-colors"><div className="flex justify-center mb-1 text-orange-300"><TrendingDown className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.drifting}</span><span className="text-[10px] uppercase tracking-wider opacity-70">Drifting</span></button>
-                  <button onClick={() => onOpenVocab(`status-${STATUS.MASTERED}`)} className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center hover:bg-white/20 transition-colors"><div className="flex justify-center mb-1 text-yellow-300"><Trophy className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.mastered}</span><span className="text-[10px] uppercase tracking-wider opacity-70">Mastered</span></button>
-                  <button onClick={() => onOpenVocab('nigate')} className="bg-red-500/20 backdrop-blur-md p-2 rounded-xl text-center border border-red-500/30 hover:bg-red-500/30 transition-colors"><div className="flex justify-center mb-1 text-red-300"><Skull className="w-4 h-4"/></div><span className="block text-xl font-bold">{stats.nigate}</span><span className="text-[10px] uppercase tracking-wider opacity-80">NIGATE</span></button>
-              </div>
-          </div>
-          
-          {/* Main Action Buttons */}
-          <div className="relative p-4 -mt-9 space-y-4 sm:px-6">
-              <ProgressCard stats={statistics} onOpen={onStatistics} />
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Core Path</div>
-              {totalWords === 0 && (
-                <div className="rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50 p-5 text-center">
-                  <h2 className="font-bold text-indigo-900">Add your first word</h2>
-                  <p className="mt-1 text-sm text-indigo-700">Create vocabulary before starting a lesson or arcade game.</p>
-                  <button type="button" onClick={() => onStartMode('vocab')} className="mt-4 min-h-11 rounded-xl bg-indigo-600 px-5 py-2 font-bold text-white">Open Vocabulary Manager</button>
-                </div>
-              )}
-              <div>
-              <button onClick={() => onStartMode('learning')} disabled={!vocabList.some(word => isSessionCandidate(word, 'learning'))} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
-                  <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center"><BookOpen className="w-5 h-5 text-indigo-600" /></div>
-                  <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Learning Mode</h3><p className="text-slate-500 text-xs">Learn new words for Word Defense</p></div>
-                  <ArrowRight className="text-slate-300 w-5 h-5" />
-              </button>
-              <DefenseMeter count={defenseQueues.learning.length} label="Learning" onStart={() => onStartMode('defense-learning')} />
-              </div>
-              <div>
-              <button onClick={() => onStartMode('review')} disabled={!vocabList.some(word => isSessionCandidate(word, 'review'))} className="w-full bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-slate-100 flex items-center gap-4 disabled:opacity-50">
-                  <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center"><RotateCcw className="w-5 h-5 text-orange-600" /></div>
-                  <div className="text-left flex-1"><h3 className="font-bold text-slate-800">Review Mode</h3><p className="text-slate-500 text-xs">Recover drifting words</p></div>
-                  <ArrowRight className="text-slate-300 w-5 h-5" />
-              </button>
-              <DefenseMeter count={defenseQueues.review.length} label="Review" onStart={() => onStartMode('defense-review')} />
-              </div>
-              
-              {/* (其餘 Arcade Buttons 維持不變，篇幅關係這邊省略，請保留原有的按鈕程式碼) */}
-               {stats.nigate > 0 && (
-                  <button onClick={() => onStartMode('hell')} className="w-full bg-gradient-to-r from-red-50 to-red-100 p-5 rounded-2xl shadow-sm hover:shadow-md transition-all border border-red-200 flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-red-200 flex items-center justify-center"><Flame className="w-6 h-6 text-red-600 animate-pulse" /></div>
-                      <div className="text-left flex-1"><h3 className="font-bold text-red-800">Hell Training</h3><p className="text-red-700 text-xs">Clear your NIGATE words</p></div>
-                      <ArrowRight className="text-red-300 w-5 h-5" />
-                  </button>
-              )}
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1 mt-6">Arcade & Tools</div>
-              <div className="grid grid-cols-2 gap-3">
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-blitz')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Clock className="w-6 h-6 text-blue-500" />
-                      <span className="font-bold text-slate-700 text-sm">Blitz</span>
-                  </button>
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-reverse-blitz')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Shuffle className="w-6 h-6 text-pink-500" />
-                      <span className="font-bold text-slate-700 text-sm">Rev. Blitz</span>
-                  </button>
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-listening')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Headphones className="w-6 h-6 text-red-500" />
-                      <span className="font-bold text-slate-700 text-sm">Listening</span>
-                  </button>
-                  <button disabled={listeningClozeWords < 4} onClick={() => onStartMode('arcade-listening-cloze')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-violet-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <VolumeX className="w-6 h-6 text-violet-500" />
-                      <span className="font-bold text-slate-700 text-sm">Missing Word</span>
-                  </button>
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-memory')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Grid2X2 className="w-6 h-6 text-purple-500" />
-                      <span className="font-bold text-slate-700 text-sm">Memory</span>
-                  </button>
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-sentence')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Brain className="w-6 h-6 text-orange-500" />
-                      <span className="font-bold text-slate-700 text-sm">Sentence</span>
-                  </button>
-                  <button disabled={totalWords === 0} onClick={() => onStartMode('arcade-spelling')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
-                      <Keyboard className="w-6 h-6 text-teal-500" />
-                      <span className="font-bold text-slate-700 text-sm">Spelling</span>
-                  </button>
-                  <button onClick={() => onStartMode('vocab')} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 hover:border-indigo-200 flex flex-col items-center gap-2 col-span-2">
-                      <ListChecks className="w-6 h-6 text-emerald-500" />
-                      <span className="font-bold text-slate-700 text-sm">Vocabulary Manager</span>
-                  </button>
-              </div>
-
-          </div>
-      </div>
-  );
-};
-
-// --- CONSTANTS: Supported Languages ---
-const SUPPORTED_LANGUAGES = [
-  { code: 'German', label: 'German (Deutsch)', flag: '🇩🇪', color: 'bg-yellow-500', speechCode: 'de-DE' },
-  { code: 'Spanish', label: 'Spanish (Español)', flag: '🇪🇸', color: 'bg-orange-500', speechCode: 'es-ES' },
-  { code: 'Italian', label: 'Italian (Italiano)', flag: '🇮🇹', color: 'bg-green-600', speechCode: 'it-IT' },
-  { code: 'French', label: 'French (Français)', flag: '🇫🇷', color: 'bg-blue-600', speechCode: 'fr-FR' },
-  { code: 'Dutch', label: 'Dutch (Nederlands)', flag: '🇳🇱', color: 'bg-orange-400', speechCode: 'nl-NL' },
-  { code: 'Russian', label: 'Russian (Русский)', flag: '🇷🇺', color: 'bg-red-600', speechCode: 'ru-RU' },
-  { code: 'Polish', label: 'Polish (Polski)', flag: '🇵🇱', color: 'bg-rose-500', speechCode: 'pl-PL' },
-  { code: 'Czech', label: 'Czech (Čeština)', flag: '🇨🇿', color: 'bg-blue-600', speechCode: 'cs-CZ' },
-  { code: 'Swedish', label: 'Swedish (Svenska)', flag: '🇸🇪', color: 'bg-blue-500', speechCode: 'sv-SE' }
-];
-
-// --- NEW COMPONENT: Deck Library (The Menu Page) ---
-// 修改原本的 DeckLibrary 元件
-// 加入 user, onLogin, onLogout 這三個新的 props
-// --- 修改後的 DeckLibrary (舊風格 + 刪除功能) ---
-const DeckLibrary = ({ decks, onSelectDeck, onAddDeck, onDeleteDeck, user, onLogin, onLogout }) => {
-  const [isCreating, setIsCreating] = useState(false);
-  const [newDeckData, setNewDeckData] = useState({ title: '', language: 'German' });
-  const [loadDefault, setLoadDefault] = useState(true);
-  const [createError, setCreateError] = useState('');
-  const createTriggerRef = useRef(null);
-
-  const closeCreateDialog = useCallback(() => {
-    setIsCreating(false);
-    setCreateError('');
-    window.requestAnimationFrame(() => createTriggerRef.current?.focus());
-  }, []);
-
-  useEffect(() => {
-    if (!isCreating) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') closeCreateDialog();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeCreateDialog, isCreating]);
-
-  const handleCreate = () => {
-    const title = newDeckData.title.trim();
-    if (!title) {
-      setCreateError('Deck name is required.');
-      return;
-    }
-    onAddDeck(title, newDeckData.language, loadDefault);
-    closeCreateDialog();
-    setNewDeckData({ title: '', language: 'German' });
-    setLoadDefault(true);
-  };
-
-  const getLangInfo = (langCode) => SUPPORTED_LANGUAGES.find(l => l.code === langCode) || SUPPORTED_LANGUAGES[0];
-
-  return (
-    <div className="flex flex-col h-full bg-slate-50 relative overflow-hidden">
-      {/* 1. Header (保持原本的深色圓弧設計) */}
-      <div className="bg-slate-900 text-white p-8 pt-12 pb-16 rounded-b-[3rem] shadow-xl relative z-10 flex flex-col items-center">
-         
-         {/* User Profile Section */}
-         <div className="mb-4 flex min-h-11 w-full justify-end">
-            {user && !user.isAnonymous ? (
-                <div className="flex items-center gap-3 bg-slate-800 p-1.5 pl-3 rounded-full border border-slate-700">
-                    <div className="text-xs text-slate-300 font-medium">
-                        {user.displayName?.split(' ')[0] || 'User'}
-                    </div>
-                    <button 
-                        onClick={onLogout}
-                        className="bg-slate-700 hover:bg-slate-600 text-xs px-3 py-1.5 rounded-full transition-colors font-bold text-slate-200"
-                    >
-                        Switch / Logout
-                    </button>
-                    <img 
-                        src={user.photoURL || `https://api.dicebear.com/9.x/adventurer/svg?seed=${user.uid}`} 
-                        alt="User" 
-                        className="w-8 h-8 rounded-full border-2 border-slate-600"
-                    />
-                </div>
-            ) : (
-                <button 
-                    onClick={onLogin}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-4 py-2 rounded-full font-bold shadow-lg transition-all flex items-center gap-2"
-                >
-                    Login to Sync
-                </button>
-            )}
-         </div>
-
-         <h1 className="text-4xl font-extrabold mb-2 tracking-tight">Your Library</h1>
-         <p className="text-slate-300">Select a language deck to start learning</p>
-      </div>
-
-      {/* Grid Content */}
-      <div className="flex-1 overflow-y-auto p-6 -mt-10 relative z-20">
-        <div className="grid grid-cols-1 gap-4 max-w-md mx-auto">
-          {/* Create New Deck Button */}
-          <button 
-            ref={createTriggerRef}
-            onClick={() => setIsCreating(true)}
-            className="bg-white p-6 rounded-2xl shadow-sm border-2 border-dashed border-indigo-200 flex items-center justify-center gap-3 hover:bg-indigo-50 hover:border-indigo-400 transition-all group"
-          >
-            <div className="bg-indigo-100 p-3 rounded-full group-hover:bg-indigo-200 transition-colors">
-                <Plus className="w-6 h-6 text-indigo-600" />
-            </div>
-            <span className="font-bold text-slate-600 group-hover:text-indigo-700">Create New Deck</span>
-          </button>
-
-          {/* Existing Decks (Modified with Delete) */}
-          {Object.values(decks).map(deck => {
-            const langInfo = getLangInfo(deck.language);
-            const wordCount = deck.words ? deck.words.filter(w => !w.isDeleted).length : 0;
-            const masteredCount = deck.words ? deck.words.filter(w => w.status === STATUS.MASTERED && !w.isDeleted).length : 0;
-            
-            return (
-              <article
-                key={deck.id} 
-                className="bg-white rounded-2xl shadow-sm border border-slate-100 hover:shadow-md hover:border-indigo-200 transition-all text-left relative overflow-hidden group"
-              >
-                <button 
-                    type="button"
-                    aria-label={`Delete ${deck.title}`}
-                    onClick={() => onDeleteDeck(deck.id)}
-                    className="absolute top-3 right-3 z-30 min-h-11 min-w-11 p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-full transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                    title="Delete Deck"
-                >
-                    <Trash2 className="w-5 h-5" />
-                </button>
-
-                <button type="button" onClick={() => onSelectDeck(deck.id)} className="w-full p-5 pr-14 text-left">
-                  <div className="flex items-center gap-4 relative z-10">
-                    <div className="text-4xl shadow-sm rounded-lg overflow-hidden">{langInfo.flag}</div>
-                    <div className="flex-1">
-                    <h3 className="font-bold text-slate-800 text-lg pr-6">{deck.title}</h3>
-                    <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">{langInfo.label}</p>
-                    <div className="flex items-center gap-3 text-xs text-slate-400">
-                        <span className="flex items-center gap-1"><ListChecks className="w-3 h-3" /> {wordCount} words</span>
-                        <span className="flex items-center gap-1 text-yellow-600"><Trophy className="w-3 h-3" /> {masteredCount} mastered</span>
-                    </div>
-                    </div>
-                    <ArrowRight className="text-slate-300 w-5 h-5 group-hover:text-indigo-500 group-hover:translate-x-1 transition-all" />
-                  </div>
-                </button>
-              </article>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Create Modal (保持不變) */}
-      {isCreating && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-6" role="presentation">
-          <div role="dialog" aria-modal="true" aria-labelledby="new-deck-title" className="bg-white text-slate-800 p-6 rounded-3xl shadow-2xl w-full max-w-sm animate-in zoom-in
-                max-h-[90vh] overflow-y-auto">
-            <h3 id="new-deck-title" className="text-xl font-bold mb-6 flex items-center gap-2">
-                <div className="bg-indigo-100 p-2 rounded-lg"><Plus className="w-5 h-5 text-indigo-600" /></div>
-                New Language Deck
-            </h3>
-            
-            <fieldset>
-            <legend className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-2 ml-1">Select Language</legend>
-            <div className="grid grid-cols-2 gap-2 mb-6" role="radiogroup">
-                {SUPPORTED_LANGUAGES.map(lang => (
-                    <button
-                        key={lang.code}
-                        type="button"
-                        role="radio"
-                        aria-checked={newDeckData.language === lang.code}
-                        onClick={() => setNewDeckData({...newDeckData, language: lang.code})}
-                        className={`p-3 rounded-xl border-2 text-left transition-all ${newDeckData.language === lang.code ? 'border-indigo-500 bg-indigo-50' : 'border-slate-100 hover:border-indigo-200'}`}
-                    >
-                        <div className="text-2xl mb-1">{lang.flag}</div>
-                        <div className={`text-xs font-bold ${newDeckData.language === lang.code ? 'text-indigo-700' : 'text-slate-600'}`}>{lang.code}</div>
-                    </button>
-                ))}
-            </div>
-            </fieldset>
-
-            <label htmlFor="deck-name" className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-2 ml-1">Deck Name</label>
-            <input 
-              id="deck-name"
-              autoFocus
-              required
-              aria-invalid={Boolean(createError)}
-              className="w-full p-4 bg-slate-50 rounded-xl mb-6 border-2 border-transparent focus:bg-white focus:border-indigo-500 outline-none transition-all font-bold text-slate-700"
-              placeholder="e.g. Travel Basics..."
-              value={newDeckData.title}
-              onChange={e => setNewDeckData({...newDeckData, title: e.target.value})}
-            />
-            {createError && <p role="alert" className="-mt-4 mb-5 text-sm font-bold text-red-600">{createError}</p>}
-
-            <label className="flex items-center gap-3 mb-6 ml-1 cursor-pointer text-sm font-bold text-slate-700">
-                <input type="checkbox" checked={loadDefault} onChange={event => setLoadDefault(event.target.checked)} className="h-5 w-5 accent-indigo-600" />
-                Load starter vocabulary (15 words)
-            </label>
-
-            <div className="flex gap-3">
-              <button onClick={closeCreateDialog} className="flex-1 py-3 text-slate-500 font-bold hover:bg-slate-50 rounded-xl transition-colors">Cancel</button>
-              <button onClick={handleCreate} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl shadow-lg hover:bg-slate-800 transition-all transform active:scale-95">Create Deck</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
@@ -2877,7 +2508,7 @@ const App = () => {
     const canFinishMerge = hasGoogleUser && !isWrongGoogleUser;
 
     return (
-      <div className="min-h-dvh bg-slate-100 p-6 flex items-center justify-center">
+      <div className="temple-stage min-h-dvh p-6 flex items-center justify-center">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-xl">
           <h1 className="text-2xl font-bold text-slate-900">
             {isWrongGoogleUser ? 'Choose the original Google account' : 'Finish importing guest decks'}
@@ -2910,7 +2541,7 @@ const App = () => {
 
   if (authError && !user) {
     return (
-      <div className="min-h-dvh bg-slate-100 p-6 flex items-center justify-center">
+      <div className="temple-stage min-h-dvh p-6 flex items-center justify-center">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-xl">
           <h1 className="text-2xl font-bold text-slate-900">Unable to start DuanLingo</h1>
           <p role="alert" className="mt-3 text-sm text-red-700">{authError}</p>
@@ -2922,7 +2553,7 @@ const App = () => {
 
   if (syncError) {
     return (
-      <div className="min-h-dvh bg-slate-100 p-6 flex items-center justify-center">
+      <div className="temple-stage min-h-dvh p-6 flex items-center justify-center">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-xl">
           <h1 className="text-2xl font-bold text-slate-900">Cloud data could not be loaded</h1>
           <p role="alert" className="mt-3 text-sm text-red-700">{syncError}</p>
@@ -2934,26 +2565,26 @@ const App = () => {
 
   if (loading || !isVideoDone) {
     return (
-      <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
+      <div className="intro-temple fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden">
         {!isVideoDone && (
           <video
             autoPlay muted playsInline aria-hidden="true"
             onEnded={() => setIsVideoDone(true)}
             onError={() => setIsVideoDone(true)}
-            className="absolute inset-0 w-full h-full object-contain"
+            className="intro-film"
           >
             <source src="/loading.mp4" type="video/mp4" />
           </video>
         )}
         {loading && isVideoDone && <div role="status" className="text-center text-white"><Loader2 className="mx-auto h-8 w-8 animate-spin"/><p className="mt-3 text-sm font-bold">Loading your vocabulary…</p></div>}
-        {!isVideoDone && <button type="button" onClick={() => setIsVideoDone(true)} className="absolute bottom-8 right-8 min-h-11 rounded-full bg-white/90 px-5 py-2 text-sm font-bold text-slate-900">Skip intro</button>}
+        {!isVideoDone && <button type="button" onClick={() => setIsVideoDone(true)} className="intro-skip">Skip intro</button>}
       </div>
     );
   }
 
   return (
-  <div className="h-dvh min-h-dvh w-full bg-slate-200 flex items-center justify-center font-sans">
-    <div className="w-full max-w-md h-full md:h-[90dvh] bg-white md:rounded-[2rem] overflow-hidden shadow-2xl relative flex flex-col">
+  <div className="temple-stage h-dvh w-full flex items-center justify-center font-sans">
+    <div className="temple-frame w-full max-w-md h-full overflow-hidden relative flex flex-col">
         
         {isSaving && (
             <div role="status" className="pointer-events-none absolute bottom-3 right-3 z-50 flex items-center gap-2 rounded-full border border-indigo-100 bg-white/90 px-3 py-1 text-xs font-bold text-indigo-700 shadow-sm backdrop-blur">
@@ -2987,7 +2618,7 @@ const App = () => {
           <div role="alert" className="absolute top-16 left-4 right-4 z-50 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">{authError}</div>
         )}
 
-        <div key={view === 'decks' ? user?.uid : `${user?.uid}:${currentDeckId}`} className="flex-1 overflow-hidden relative flex flex-col">
+        <div key={view === 'decks' ? user?.uid : `${user?.uid}:${currentDeckId}`} data-view={view} className="temple-page flex-1 overflow-hidden relative flex flex-col">
           
           {view === 'decks' && (
              <DeckLibrary 
@@ -3004,6 +2635,7 @@ const App = () => {
           {view === 'home' && (
               <Dashboard 
                   vocabList={vocabList} 
+                  deckTitle={currentDeck.title}
                   statistics={currentDeck.statistics}
                   onStatistics={() => setView('statistics')}
                   defenseQueues={defenseQueues}

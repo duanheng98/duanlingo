@@ -311,7 +311,7 @@ export const ListeningClozeGame = ({
           </div>
         )}
 
-        <div className="mb-auto grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="answer-tablets mb-auto grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
           {options.map(option => {
             let buttonClass = 'border-slate-100 bg-white text-slate-700 hover:border-violet-400 hover:bg-violet-50'
             if (feedback) {

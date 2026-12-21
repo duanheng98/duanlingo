@@ -56,6 +56,14 @@ const snapshot = (currentDeckId, decks) => act(() => {
   cloud.listener({ exists: () => true, data: () => ({ currentDeckId, decks }) })
 })
 const click = name => fireEvent.click(screen.getByRole('button', { name }))
+const openArcadeGame = name => {
+  click('Arcade')
+  click(name)
+}
+const openVocabulary = () => {
+  click('Vocabulary')
+  click('Vocabulary Manager')
+}
 const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const lastSavedWord = () => cloud.setDoc.mock.lastCall[1].decks.a.words[0]
 
@@ -485,7 +493,7 @@ describe('game progress', () => {
   })
 
   it('initializes speech at Arcade start and accepts a tap while the first voice is loading', () => {
-    click('Listening')
+    openArcadeGame('Listening')
     expect(primeSpeech).not.toHaveBeenCalled()
     const cancel = vi.fn()
     speak.mockReturnValueOnce({ cancel })
@@ -511,7 +519,7 @@ describe('game progress', () => {
     expect(speech.cancel).toHaveBeenCalled()
     await speech.end()
     await advance(4000)
-    expect(screen.getByText('Learning Mode')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Learning Mode' })).toBeInTheDocument()
     expect(cloud.setDoc).toHaveBeenCalledOnce()
     expect(speak).toHaveBeenCalledOnce()
   })
@@ -788,8 +796,10 @@ describe('game progress', () => {
     ['Learning Mode', answerReverse, { learningProgress: { reverseSelect: 2 } }],
     ['Spelling', answerSpelling, { familiarity: 1 }],
   ])('keeps %s in the original deck when another tab selects a different deck', async (mode, answer, progress) => {
-    fireEvent.click(screen.getByText(mode))
-    if (mode === 'Spelling') click('Start Game')
+    if (mode === 'Spelling') {
+      openArcadeGame(mode)
+      click('Start Game')
+    } else click(mode)
     snapshot('b', { a: { ...german, words: [{ ...bread, isStarred: false }] }, b: spanish })
 
     answer()
@@ -813,7 +823,7 @@ describe('game progress', () => {
   it('keeps the original deck when a switch arrives during a pending save', async () => {
     let finishSave
     cloud.setDoc.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
-    click('Spelling')
+    openArcadeGame('Spelling')
     click('Start Game')
     answerSpelling()
     await advance(0)
@@ -859,7 +869,7 @@ describe('game progress', () => {
   ])('drops a queued answer if a different tab deleted its %s', async (_target, decks) => {
     let finishSave
     cloud.setDoc.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
-    click('Spelling')
+    openArcadeGame('Spelling')
     click('Start Game')
     answerSpelling()
     await advance(2000)
@@ -880,7 +890,7 @@ describe('game progress', () => {
     await advance(0)
     expect(lastSavedWord()).toMatchObject({ learningProgress: { reverseSelect: 2 } })
     click('Exit session')
-    click('Vocabulary Manager')
+    openVocabulary()
     click('Delete das Brot')
     click('Confirm')
     // The listener echoes the answer while the newer deletion is still queued.
@@ -893,7 +903,7 @@ describe('game progress', () => {
   })
 
   it('paces Blitz at 400 ms for a hit and 1500 ms after a four-second timeout', async () => {
-    click('Blitz')
+    openArcadeGame('Blitz')
     click('Start Game')
     const option = () => screen.getByRole('button', { name: bread.english })
     fireEvent.click(option())
@@ -920,7 +930,7 @@ describe('game progress', () => {
       { ...bread, id: 3, german: 'die Katze', english: 'cat' },
     ]
     snapshot('a', { a: { ...german, words } })
-    click('Memory')
+    openArcadeGame('Memory')
     click('Start Game')
     // Memorize each button's position during the preview, independent of shuffling.
     const pairs = words.map(word => [word.german, word.english].map(name => screen.getByRole('button', { name })))
@@ -942,7 +952,7 @@ describe('game progress', () => {
   })
 
   it('allows a sentence retry, then waits for pronunciation and advances without an extra click', async () => {
-    click('Sentence')
+    openArcadeGame('Sentence')
     click('Start Game')
     const words = bread.example.split(' ')
     for (const word of [...words].reverse()) click(word)
@@ -965,7 +975,7 @@ describe('game progress', () => {
   })
 
   it('resets the spelling combo on a miss and leaves the correction visible for two seconds', async () => {
-    click('Spelling')
+    openArcadeGame('Spelling')
     click('Start Game')
     for (let streak = 1; streak <= 3; streak++) {
       answerSpelling()
@@ -986,11 +996,11 @@ describe('game progress', () => {
   })
 
   it('keeps spelling progress and a favorite change made immediately after leaving the arcade', async () => {
-    click('Spelling')
+    openArcadeGame('Spelling')
     click('Start Game')
     answerSpelling()
     click('Back to arcade menu')
-    click('Vocabulary Manager')
+    openVocabulary()
     click('Remove das Brot from favorites')
     await advance(2000)
 
@@ -1003,12 +1013,12 @@ describe('game progress', () => {
     ['Rev. Blitz', 'das Brot'],
     ['Listening', 'bread'],
   ])('does not write another answer after leaving %s during feedback', async (mode, answer) => {
-    click(mode)
+    openArcadeGame(mode)
     click('Start Game')
     await advance(500)
     click(answer)
     click('Back to arcade menu')
-    click('Vocabulary Manager')
+    openVocabulary()
     click('Delete das Brot')
     click('Confirm')
     await advance(2000)

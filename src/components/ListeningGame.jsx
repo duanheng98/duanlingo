@@ -154,7 +154,7 @@ export const ListeningGame = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-md">
+      <div className="answer-tablets grid grid-cols-1 gap-3 w-full max-w-md">
         {options.map(option => {
           let buttonClass = 'bg-white border-2 border-slate-100 hover:border-pink-400 hover:bg-pink-50'
           if (feedbackState) {
