@@ -46,7 +46,11 @@ import { getListeningClozeOptionCount } from './domain/listeningCloze.js';
 import { ListeningGame } from './components/ListeningGame.jsx';
 import { TranslationGame } from './components/TranslationGame.jsx';
 import { WordDefense } from './components/WordDefense.jsx';
-import { collectDefenseWord, defenseWords, finishDefenseBatch, DEFENSE_BATCH_SIZE } from './domain/defenseQueue.js';
+import { collectDefenseWord, defenseWords, DEFENSE_BATCH_SIZE } from './domain/defenseQueue.js';
+import { dayKey } from './domain/studyCalendar.js';
+import { recordDefenseResult, recordStudyAnswer } from './domain/studyStatistics.js';
+import { useStudyTimer } from './hooks/useStudyTimer.js';
+import { ProgressCard, Statistics } from './components/Statistics.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
 import { primeSoftTone } from './services/softTone.js';
@@ -523,7 +527,7 @@ const studyFeedbackMs = (task, correct) => {
 
 // Capture the original ten on entry. A save, a new snapshot, or consuming
 // the queue on the final hit must not dismiss or reshuffle a running battle.
-const DefenseFinale = ({ queue, mode, session, onVictory, onExit, targetLanguage, children }) => {
+const DefenseFinale = ({ queue, mode, session, onResult, onExit, targetLanguage, children }) => {
   const [batch] = useState(() => queue.slice(0, DEFENSE_BATCH_SIZE));
   if (batch.length < DEFENSE_BATCH_SIZE) return children;
   return (
@@ -532,13 +536,13 @@ const DefenseFinale = ({ queue, mode, session, onVictory, onExit, targetLanguage
       mode={mode}
       session={session}
       targetLanguage={targetLanguage}
-      onVictory={onVictory}
+      onResult={onResult}
       onExit={onExit}
     />
   );
 };
 
-const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage, queue, onDefenseVictory }) => {
+const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, targetLanguage, queue, onDefenseResult }) => {
   const { combo, bestCombo, correctCount, total, perfect, answer, finish } = useRoundFeedback();
   const [notice, setNotice] = useState(null);
   const celebrationTimer = useRef(null);
@@ -552,6 +556,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
   const [activePool, setActivePool] = useState([]);
   const [sessionStats, setSessionStats] = useState({});
   const [isFinished, setIsFinished] = useState(false);
+  const takeElapsedMs = useStudyTimer(!isFinished);
   const [completedWords, setCompletedWords] = useState([]);
   const [retainedIds, setRetainedIds] = useState([]);
   const [failedIds, setFailedIds] = useState([]);
@@ -640,10 +645,11 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
     setSessionStats(updatedStats);
 
     // Score against the latest saved word, without copying the question's old text or flags.
+    const now = Date.now();
     const updatedCard = updateWord(currentCard.id, word => {
-      if (mode !== 'hell') return studyAnswerChanges(word, mode, activeTask, isCorrect, Date.now());
+      if (mode !== 'hell') return studyAnswerChanges(word, mode, activeTask, isCorrect, now);
 
-      const changes = { lastInteraction: Date.now() };
+      const changes = { lastInteraction: now };
       const progress = { ...word.hellProgress };
       if (isCorrect) progress[activeTask]++;
       const cleared = isCorrect && progress.spelling >= HELL_REQUIREMENTS.spelling
@@ -656,7 +662,10 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
         if (word.status > STATUS.LEARNING && word.status !== STATUS.DRIFTING) changes.status = STATUS.REVIEW;
       }
       return changes;
-    }, mode);
+    }, {
+      mode, task: activeTask, correct: isCorrect, combo: isCorrect ? combo + 1 : 0,
+      date: dayKey(now), elapsedMs: takeElapsedMs(),
+    });
 
     const completed = updatedCard && isCorrect && (
       mode === 'hell' ? !updatedCard.isNigate : updatedCard.pendingDefense === mode
@@ -713,7 +722,7 @@ const SessionController = ({ vocabList, mode, onComplete, updateWord, langCode, 
         queue={queue}
         mode={mode}
         session={{ correctCount, total, perfect, bestCombo, completedWords, retainedWords: retainedIds, queue }}
-        onVictory={onDefenseVictory}
+        onResult={onDefenseResult}
         onExit={onComplete}
         targetLanguage={targetLanguage}
       >
@@ -1719,7 +1728,7 @@ const DefenseMeter = ({ count, label, onStart }) => {
   );
 };
 
-const Dashboard = ({ vocabList, defenseQueues, onStartMode, onOpenVocab, user, currentLanguage, onSwitchDeck, onLogin, onLogout }) => {
+const Dashboard = ({ vocabList, statistics, onStatistics, defenseQueues, onStartMode, onOpenVocab, user, currentLanguage, onSwitchDeck, onLogin, onLogout }) => {
   // 計算統計數據
   const stats = {
       new: vocabList.filter(i => i.status === STATUS.NEW && !i.isDeleted).length,
@@ -1738,8 +1747,8 @@ const Dashboard = ({ vocabList, defenseQueues, onStartMode, onOpenVocab, user, c
   const currentFlag = SUPPORTED_LANGUAGES.find(l => l.code === currentLanguage)?.flag || '🇩🇪';
 
   return (
-      <div className="flex flex-col h-full bg-slate-50">
-          <div className="bg-indigo-700 px-4 pt-5 pb-12 sm:px-6 rounded-b-[2.5rem] shadow-xl text-white relative overflow-hidden">
+      <div className="h-full overflow-y-auto bg-slate-50">
+          <div className="bg-indigo-700 px-4 pt-5 pb-10 sm:px-6 rounded-b-[2.5rem] shadow-xl text-white relative overflow-hidden">
               <div className="absolute top-0 right-0 p-4 opacity-10"><Languages className="w-32 h-32" /></div>
               
               {/* Header Navigation */}
@@ -1793,7 +1802,8 @@ const Dashboard = ({ vocabList, defenseQueues, onStartMode, onOpenVocab, user, c
           </div>
           
           {/* Main Action Buttons */}
-          <div className="flex-1 p-6 -mt-4 overflow-y-auto space-y-4">
+          <div className="relative p-4 -mt-9 space-y-4 sm:px-6">
+              <ProgressCard stats={statistics} onOpen={onStatistics} />
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Core Path</div>
               {totalWords === 0 && (
                 <div className="rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50 p-5 text-center">
@@ -2112,11 +2122,12 @@ const withTimeout = (promise, timeoutMs, message) => new Promise((resolve, rejec
 
 // Apply a word edit to the latest version of its deck, including when a cloud
 // snapshot arrives while an earlier save is in flight.
-const patchDeckWord = (deck, id, getChanges, studyMode) => {
+const patchDeckWord = (deck, id, getChanges, study) => {
   if (!deck || id == null) return null;
   const index = deck.words.findIndex(word => word.id === id);
   const word = deck.words[index];
   if (!word || word.isDeleted) return null;
+  const studyMode = study?.mode;
   if ((studyMode === 'learning' || studyMode === 'review') && !isSessionCandidate(word, studyMode)) return null;
   const changes = getChanges(word);
   if (!changes) return null;
@@ -2125,6 +2136,7 @@ const patchDeckWord = (deck, id, getChanges, studyMode) => {
   words[index] = updated;
   const completed = changes.pendingDefense && changes.pendingDefense === studyMode;
   const nextDeck = { ...deck, words };
+  if (study) nextDeck.statistics = recordStudyAnswer(deck.statistics, word, updated, study);
   return {
     deck: completed ? collectDefenseWord(nextDeck, studyMode, id) : nextDeck,
     updated,
@@ -2354,15 +2366,14 @@ const App = () => {
         const deferred = deferredSnapshotRef.current;
         if (deferred?.uid === userId && payload.decks) {
           if (options.wordChange) {
-            const { id, changes, studyMode } = options.wordChange;
-            const result = patchDeckWord(deferred.decks[resolvedActiveId], id, () => changes, studyMode);
+            const { id, changes, study } = options.wordChange;
+            const result = patchDeckWord(deferred.decks[resolvedActiveId], id, () => changes, study);
             if (!result) return; // The deck or word was deleted while this save waited.
             payload.decks[resolvedActiveId] = result.deck;
-          } else if (options.defenseVictory) {
-            const { mode, passedIds, wonAt } = options.defenseVictory;
+          } else if (options.defenseResult) {
             const latest = deferred.decks[resolvedActiveId];
             if (!latest) return;
-            payload.decks[resolvedActiveId] = finishDefenseBatch(latest, mode, passedIds, wonAt);
+            payload.decks[resolvedActiveId] = recordDefenseResult(latest, options.defenseResult);
           }
           const decks = options.replaceAll ? { ...safeDecks } : { ...deferred.decks, ...payload.decks };
           for (const id of options.deletedDeckIds || []) delete decks[id];
@@ -2708,29 +2719,29 @@ const App = () => {
 
   // The callback is bound to the open deck. Read the current record at commit time
   // so an older question cannot restore a removed word or undo newer edits.
-  const updateWord = (id, getChanges, studyMode) => {
+  const updateWord = (id, getChanges, study) => {
     if (!canMutateCloudData()) return null;
     const previousDecks = decksRef.current;
-    const result = patchDeckWord(previousDecks[currentDeckId], id, getChanges, studyMode);
+    const result = patchDeckWord(previousDecks[currentDeckId], id, getChanges, study);
     if (!result) return null;
     applyDecksAndSave({ ...previousDecks, [currentDeckId]: result.deck }, currentDeckId, {
       changedDeckIds: [currentDeckId],
-      wordChange: { id, changes: result.changes, studyMode }
+      wordChange: { id, changes: result.changes, study }
     });
     return result.updated;
   };
 
-  const handleDefenseVictory = passedIds => {
-    if (!passedIds.length || !canMutateCloudData()) return;
+  const handleDefenseResult = result => {
+    if (!canMutateCloudData()) return;
     const previousDecks = decksRef.current;
     const deck = previousDecks[currentDeckId];
     if (!deck) return;
-    const wonAt = Date.now();
-    const updated = finishDefenseBatch(deck, defenseMode, passedIds, wonAt);
-    if (updated === deck) return;
+    const at = Date.now();
+    const defenseResult = { ...result, mode: defenseMode, at, date: dayKey(at) };
+    const updated = recordDefenseResult(deck, defenseResult);
     applyDecksAndSave({ ...previousDecks, [currentDeckId]: updated }, currentDeckId, {
       changedDeckIds: [currentDeckId],
-      defenseVictory: { mode: defenseMode, passedIds, wonAt },
+      defenseResult,
     });
   };
 
@@ -2993,6 +3004,8 @@ const App = () => {
           {view === 'home' && (
               <Dashboard 
                   vocabList={vocabList} 
+                  statistics={currentDeck.statistics}
+                  onStatistics={() => setView('statistics')}
                   defenseQueues={defenseQueues}
                   onStartMode={mode => {
                     if (['learning', 'review', 'hell'].includes(mode)) primeSpeech(currentSpeechCode);
@@ -3011,12 +3024,16 @@ const App = () => {
               />
           )}
 
+          {view === 'statistics' && (
+              <Statistics deck={currentDeck} onBack={() => setView('home')} />
+          )}
+
           {view.startsWith('defense-') && (
               <DefenseFinale
                   queue={defenseQueues[defenseMode]}
                   mode={defenseMode}
                   targetLanguage={currentDeck.language}
-                  onVictory={handleDefenseVictory}
+                  onResult={handleDefenseResult}
                   onExit={() => setView('home')}
               />
           )}
@@ -3025,7 +3042,7 @@ const App = () => {
               <SessionController 
                   mode={view} 
                   queue={defenseQueues[view] ?? []}
-                  onDefenseVictory={handleDefenseVictory}
+                  onDefenseResult={handleDefenseResult}
                   vocabList={vocabList} 
                   langCode={currentSpeechCode}
                   targetLanguage={currentDeck.language}

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from '
 import { Castle, ChevronDown, Crosshair, Flame, Heart, HeartCrack, Pause, Play, RotateCcw, Shield, Swords, Trophy } from 'lucide-react'
 import { MASTERY_LEVEL, reviewLevel } from '../domain/reviewSchedule.js'
 import {
-  advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds,
+  advanceBattle, battleResult, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds,
 } from '../domain/wordDefense.js'
 import {
   getSoundSettings, playCannonShot, playGameSound, primeGameSounds, setDefenseMusic, stopGameSounds,
@@ -231,7 +231,7 @@ const BattleResult = ({ battle, mode, session, onRetry, onExit }) => {
   )
 }
 
-export const WordDefense = ({ words, mode, session, targetLanguage = 'German', onVictory, onExit }) => {
+export const WordDefense = ({ words, mode, session, targetLanguage = 'German', onResult, onVictory, onExit }) => {
   const [battle, renderBattle] = useState(() => createBattle(words))
   // React may batch several clock ticks and touch events into one render.
   // Advance from the last simulation result, never from an older frame.
@@ -317,6 +317,17 @@ export const WordDefense = ({ words, mode, session, targetLanguage = 'German', o
     return () => window.clearTimeout(id)
   }, [paused, battle, setBattle])
 
+  // Only the transition into a terminal phase reports an attempt. By then the
+  // simulation rejects further input, even before React paints the result.
+  const finishAttempt = next => {
+    const result = battleResult(next)
+    if (result.won) {
+      playGameSound(masteryCount(next, mode, result.passedIds) ? 'mastered' : next.misses ? 'cleared' : 'perfect')
+    }
+    if (onResult) onResult(result)
+    else if (result.won) onVictory?.(result.passedIds)
+  }
+
   const tick = useEffectEvent(elapsed => {
     if (!playing || document.hidden) return
     const previous = simulation.current
@@ -335,6 +346,7 @@ export const WordDefense = ({ words, mode, session, targetLanguage = 'German', o
       playGameSound('warning')
     }
     setBattle(next)
+    if (next.phase === 'defeat') finishAttempt(next)
   })
 
   useEffect(() => {
@@ -375,9 +387,7 @@ export const WordDefense = ({ words, mode, session, targetLanguage = 'German', o
     }
     setNotice(null)
     if (next.phase === 'victory') {
-      const passed = passedWordIds(next)
-      playGameSound(masteryCount(next, mode, passed) ? 'mastered' : next.misses ? 'cleared' : 'perfect')
-      onVictory(passed)
+      finishAttempt(next)
     } else if (next.phase === 'intermission') {
       playGameSound('promoted')
     } else if (getSoundSettings().combo && next.combo % 5 === 0) {

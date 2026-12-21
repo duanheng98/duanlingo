@@ -100,7 +100,7 @@ export const createBattle = (words, random = Math.random) => {
   }
   return startWave({
     words: [...words], wave: 0, hearts: 5, combo: 0, bestCombo: 0, hits: 0, misses: 0,
-    time: 0, spawn: 0, weapons: [], recent: [], missedIds: [],
+    time: 0, spawn: 0, weapons: [], recent: [], missedIds: [], missCounts: new Map(),
   }, random)
 }
 
@@ -113,12 +113,26 @@ export const passedWordIds = state => state.phase === 'victory'
   ? state.words.map(word => word.id).filter(id => !state.missedIds.includes(id))
   : []
 
-const miss = (state, targetId) => ({
-  ...state,
-  combo: 0,
-  misses: state.misses + 1,
-  missedIds: state.missedIds.includes(targetId) ? state.missedIds : [...state.missedIds, targetId],
+export const battleResult = state => ({
+  won: state.phase === 'victory',
+  passedIds: passedWordIds(state),
+  bestCombo: state.bestCombo,
+  elapsedMs: Math.round(state.time),
+  misses: Array.from(state.missCounts, ([id, count]) => ({ id, count })),
 })
+
+const miss = (state, targetId) => {
+  // Count every shot or breach against its target. A Map keeps IDs like 1 and '1' distinct.
+  const missCounts = new Map(state.missCounts)
+  missCounts.set(targetId, (missCounts.get(targetId) ?? 0) + 1)
+  return {
+    ...state,
+    combo: 0,
+    misses: state.misses + 1,
+    missedIds: [...missCounts.keys()],
+    missCounts,
+  }
+}
 
 // Reserve the next word and its cannon on impact. The later entrance won't
 // change any cannon labels while the player is aiming at another monster.

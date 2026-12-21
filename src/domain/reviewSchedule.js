@@ -8,7 +8,7 @@ export const STATUS = Object.freeze({
 })
 
 const DAY = 24 * 60 * 60 * 1000
-const INTERVAL_DAYS = [1, 2, 3, 5, 8, 13, 21, 30]
+export const INTERVAL_DAYS = [1, 2, 3, 5, 8, 13, 21, 30]
 export const MASTERY_LEVEL = 3
 
 // Keep successStreak as the persisted review level. Older mastered words may
@@ -17,6 +17,8 @@ export const reviewLevel = word => Math.max(
   word.status === STATUS.MASTERED ? MASTERY_LEVEL : 0,
   Number.isInteger(word.successStreak) ? word.successStreak : 0,
 )
+
+export const reviewInterval = word => INTERVAL_DAYS[Math.min(reviewLevel(word), INTERVAL_DAYS.length - 1)]
 
 export const completeStage = (level, now) => ({
   lastReviewed: now,
@@ -75,8 +77,7 @@ export const nextReviewTime = word => {
   if (word.status !== STATUS.REVIEW && word.status !== STATUS.MASTERED) return Infinity
 
   const lastReview = Number(word.lastReviewed) || Number(word.lastInteraction) || 0
-  const days = INTERVAL_DAYS[Math.min(reviewLevel(word), INTERVAL_DAYS.length - 1)]
-  return lastReview + days * DAY
+  return lastReview + reviewInterval(word) * DAY
 }
 
 // Only start a fresh review when a completed stage comes due. An unfinished

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advanceBattle, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds } from './wordDefense.js'
+import { advanceBattle, battleResult, createBattle, enemyProgress, fireAt, MONSTER_SPACING, nextWave, passedWordIds } from './wordDefense.js'
 
 const words = Array.from({ length: 10 }, (_, i) => ({
   id: i % 2 ? String(i) : i,
@@ -166,7 +166,9 @@ describe('Word Defense', () => {
     expect(fireAt(state, 6, target.id)).toBe(state)
     expect(fireAt(state, 0, initial.enemies[0].id)).toBe(state)
     const wrong = fireAt(state, slot(state, other.id), target.id)
-    expect(wrong).toEqual({ ...state, combo: 0, misses: 1, missedIds: [target.id] })
+    expect(wrong).toEqual({
+      ...state, combo: 0, misses: 1, missedIds: [target.id], missCounts: new Map([[target.id, 1]]),
+    })
     expect(hit(wrong)).toMatchObject({ hits: 2, combo: 1, bestCombo: 1, hearts: 5 })
   })
 
@@ -185,6 +187,19 @@ describe('Word Defense', () => {
     const won = playTo(lastShot, 30)
     expect(won.phase).toBe('victory')
     expect(passedWordIds(won)).toEqual(batch.slice(1).map(word => word.id))
+  })
+
+  it('counts each wrong shot and breach against its target even after a later correction', () => {
+    const state = start()
+    const wrong = fireAt(state, slot(state, 0), '3')
+    const twice = fireAt(wrong, slot(wrong, 0), '3')
+    const breach = advanceBattle(twice, 9500, inOrder)
+    const won = playTo(breach, 30)
+    expect(wrong.missCounts.get('3')).toBe(1)
+    expect(battleResult(won)).toEqual({
+      won: true, bestCombo: 30, elapsedMs: won.time, misses: [{ id: '3', count: 3 }],
+      passedIds: words.filter(word => word.id !== '3').map(word => word.id),
+    })
   })
 
   it('keeps breached words and later-wave mistakes pending after all 30 hits', () => {
@@ -266,6 +281,10 @@ describe('Word Defense', () => {
     expect(lost).toMatchObject({ phase: 'defeat', frenzy: false, hits: 29, hearts: 0, misses: 5 })
     expect(lost.missedIds).toHaveLength(1)
     expect(passedWordIds(lost)).toEqual([])
+    expect(battleResult(lost)).toEqual({
+      won: false, bestCombo: 29, elapsedMs: lost.time, passedIds: [],
+      misses: [{ id: lost.missedIds[0], count: 5 }],
+    })
   })
 
   it('prefers distinct labels and accepts a valid alternate translation without moving another active answer', () => {

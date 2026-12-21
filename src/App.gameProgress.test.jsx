@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.jsx'
 import { finishDefenseBatch } from './domain/defenseQueue.js'
+import { dayKey } from './domain/studyCalendar.js'
+import { dailyStats } from './domain/studyStatistics.js'
 import { primeSpeech, speak } from './services/speech.js'
 import * as gameSounds from './services/gameSounds.js'
 
@@ -99,6 +101,7 @@ const answerTask = async () => {
 describe('game progress', () => {
   beforeEach(async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 21, 12))
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     render(<App />)
     snapshot('a', { a: german, b: spanish })
@@ -114,6 +117,29 @@ describe('game progress', () => {
     vi.useRealTimers()
   })
 
+  it('saves daily study once per answer and keeps statistics separate across decks and reloads', async () => {
+    click(/Learning Mode/)
+    await advance(1200)
+    answerReverse()
+    answerReverse()
+    await advance(600)
+    const saved = cloud.setDoc.mock.lastCall[1].decks.a
+    expect(dailyStats(saved.statistics, dayKey(Date.now()))).toMatchObject({
+      learned: 1, reviewed: 0, answers: 1, correct: 1, promoted: 0, bestCombo: 1, elapsedMs: 1200,
+    })
+    click('Back to Dashboard')
+    snapshot('a', { a: saved, b: spanish })
+    click('View statistics')
+    expect(screen.getByLabelText('Today’s progress')).toHaveTextContent('1/1 correct')
+    click('Back to dashboard')
+    click(/Switch$/)
+    fireEvent.click(screen.getByText('Deck B'))
+    await advance(0)
+    click('View statistics')
+    expect(screen.getByLabelText('Today’s progress')).toHaveTextContent('0New words')
+    expect(screen.queryByText('1/1 correct')).not.toBeInTheDocument()
+  })
+
   it('records a double tap once and queues the word without an early promotion', async () => {
     click(/Learning Mode/)
     answerReverse()
@@ -127,6 +153,7 @@ describe('game progress', () => {
     expect(lastSavedWord()).toMatchObject({ status: 1, pendingDefense: 'learning', successStreak: 0, lastReviewed: 0 })
     expect(screen.getByText('Queued')).toBeInTheDocument()
   })
+
 
   it('lets the next question accept an answer while the Word Defense notice is visible', async () => {
     const words = [bread, { ...bread, id: 2, german: 'das Haus', english: 'house' }]
@@ -177,6 +204,21 @@ describe('game progress', () => {
       }
     }
 
+    it('credits basic study before midnight and the victory on the following local day', async () => {
+      vi.setSystemTime(new Date(2026, 11, 21, 23, 59, 58))
+      const waiting = collected().map(word => ({ ...word, status: 1, pendingDefense: 'learning' }))
+      const words = [bread, ...waiting]
+      snapshot('a', { a: { ...german, words } })
+      click(/Learning Mode/)
+      answerReverse()
+      await advance(600)
+      await playCountdown()
+      await clearDefense(words, [bread.id, ...ids])
+      const stats = savedDeck().statistics
+      expect(dailyStats(stats, '2026-12-21')).toMatchObject({ learned: 1, promoted: 0, battles: 0 })
+      expect(dailyStats(stats, '2026-12-22')).toMatchObject({ learned: 0, promoted: 10, battles: 1, wins: 1 })
+    })
+
     it('saves eight mastery promotions at victory and keeps both a breach and a corrected mistake', async () => {
       const lastReviewed = Date.now() - 3 * DAY
       const words = [bread, ...collected()].map(word => ({
@@ -215,6 +257,12 @@ describe('game progress', () => {
       expect(cloud.setDoc).toHaveBeenCalledTimes(2)
       const kept = batch.filter(id => id === breach.id || id === miss.id)
       expect(savedDeck().defense.review).toEqual(kept)
+      expect(dailyStats(savedDeck().statistics, dayKey(Date.now()))).toMatchObject({
+        reviewed: 1, mastered: 8, promoted: 8, battles: 1, wins: 1,
+      })
+      expect(savedDeck().statistics.defense.missed).toEqual({
+        ['word-' + breach.id]: 1, ['word-' + miss.id]: 1,
+      })
       for (const word of savedDeck().words) {
         if (kept.includes(word.id)) expect(word).toEqual(waiting.words.find(item => item.id === word.id))
         else expect(word).toMatchObject({ status: 4, successStreak: 3, lastReviewed: Date.now() })
@@ -263,13 +311,16 @@ describe('game progress', () => {
       expect(screen.queryByLabelText('Learning session')).not.toBeInTheDocument()
       click('Leave battle')
       expectDashboard()
-      expect(cloud.setDoc).not.toHaveBeenCalled()
+      expect(cloud.setDoc).toHaveBeenCalledOnce()
+      expect(savedDeck().defense.learning).toEqual(batch)
+      expect(savedDeck().statistics.defense).toMatchObject({ battles: 1, wins: 0, passed: 0 })
       expect(screen.getByRole('button', { name: /Learning Mode/ })).toBeDisabled()
       click('Start Learning Word Defense')
       await playCountdown()
       await clearDefense(words, batch)
       expect(screen.queryByLabelText('Learning session')).not.toBeInTheDocument()
-      expect(cloud.setDoc).toHaveBeenCalledOnce()
+      expect(cloud.setDoc).toHaveBeenCalledTimes(2)
+      expect(savedDeck().statistics.defense).toMatchObject({ battles: 2, wins: 1, passed: 10, perfect: 1 })
       expect(savedDeck().defense.learning).toEqual([])
       expect(savedDeck().words.every(word => word.status === 2 && word.lastReviewed === Date.now())).toBe(true)
     })
@@ -365,7 +416,8 @@ describe('game progress', () => {
       snapshot('b', { a: { ...latest, defense: { ...latest.defense, review: [4, 5] } }, b: spanish })
       await clearDefense(words, batch)
 
-      expect(cloud.setDoc).toHaveBeenCalledTimes(3)
+      expect(cloud.setDoc).toHaveBeenCalledTimes(4)
+      expect(savedDeck().statistics.defense).toMatchObject({ battles: 2, wins: 1 })
       expect(cloud.setDoc.mock.lastCall[1].decks).not.toHaveProperty('b')
       expect(savedDeck().defense).toEqual({ learning: [overflow.id], review: [4, 5] })
       const promoted = savedDeck().words.find(word => word.id === first.id)
@@ -410,6 +462,9 @@ describe('game progress', () => {
       expect(lastSavedWord()).toMatchObject({ status: 2, isStarred: false, lastReviewed: wonAt })
       expect(lastSavedWord()).not.toHaveProperty('pendingDefense')
       expect(savedDeck().defense).toEqual({ learning: [], review: [2, 3] })
+      expect(dailyStats(savedDeck().statistics, dayKey(wonAt))).toMatchObject({
+        learned: 1, promoted: 1, battles: 1, wins: 1,
+      })
     })
   })
 
@@ -621,6 +676,7 @@ describe('game progress', () => {
     await advance(1)
     expect(screen.getByText('Session Complete!')).toBeInTheDocument()
     expect(lastSavedWord()).toMatchObject({ status: 3, isNigate: false })
+    expect(dailyStats(cloud.setDoc.mock.lastCall[1].decks.a.statistics, dayKey(Date.now())).rescued).toBe(1)
   })
 
   it('previews a new word once and queues it after eight successes across three sessions', async () => {

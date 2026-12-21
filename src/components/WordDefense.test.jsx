@@ -32,11 +32,11 @@ const hitTarget = (wave = 1, monsterFirst = true) => {
   return word
 }
 
-const start = async (cards = words, mode = 'learning') => {
+const start = async (cards = words, mode = 'learning', onResult) => {
   vi.useFakeTimers()
   const onVictory = vi.fn()
   const onExit = vi.fn()
-  render(<WordDefense words={cards} mode={mode} onVictory={onVictory} onExit={onExit} />)
+  render(<WordDefense words={cards} mode={mode} onResult={onResult} onVictory={onVictory} onExit={onExit} />)
   for (let second = 0; second < 4; second++) await advance(1000)
   return { onVictory, onExit }
 }
@@ -243,6 +243,34 @@ describe('Word Defense', () => {
     expect(onVictory).toHaveBeenCalledExactlyOnceWith(words.map(word => word.id))
   })
 
+  it('reports one result per completed attempt and excludes pauses, retries and result screens from its timer', async () => {
+    const onResult = vi.fn()
+    const { onVictory } = await start(words, 'learning', onResult)
+    hitTarget()
+    fireEvent.click(button('Pause'))
+    await advance(60000)
+    expect(onResult).not.toHaveBeenCalled()
+    fireEvent.click(button('Resume'))
+    await advance(60000)
+    expect(onResult).toHaveBeenCalledOnce()
+    const [loss] = onResult.mock.calls[0]
+    expect(loss).toMatchObject({ won: false, bestCombo: 1, passedIds: [] })
+    expect(loss.misses.reduce((total, item) => total + item.count, 0)).toBe(5)
+    expect(loss.elapsedMs).toBeGreaterThan(0)
+    expect(loss.elapsedMs).toBeLessThan(60000)
+    fireEvent.click(button('Try again'))
+    await advance(4000)
+    await clearBattle()
+    await advance(60000)
+    fireEvent.click(button('Continue'))
+    expect(onResult).toHaveBeenCalledTimes(2)
+    expect(onResult.mock.calls[1][0]).toMatchObject({
+      won: true, passedIds: words.map(word => word.id), bestCombo: 30, misses: [],
+    })
+    expect(onResult.mock.calls[1][0].elapsedMs).toBeLessThan(20000)
+    expect(onVictory).not.toHaveBeenCalled()
+  })
+
   it('keeps only the missed target after a correction and counts mastery among clean passes', async () => {
     const sounds = vi.spyOn(sound, 'playGameSound')
     const cards = words.map(word => ({ ...word, pendingDefense: 'review', successStreak: 2 }))
@@ -272,7 +300,8 @@ describe('Word Defense', () => {
 
   it('freezes the battlefield while paused and allows leaving without credit', async () => {
     const music = vi.spyOn(sound, 'setDefenseMusic')
-    const { onVictory, onExit } = await start()
+    const onResult = vi.fn()
+    const { onVictory, onExit } = await start(words, 'learning', onResult)
     expect(music).toHaveBeenLastCalledWith(1, false)
     const target = monsters()[0]
     const { left, top } = target.style
@@ -293,6 +322,7 @@ describe('Word Defense', () => {
     fireEvent.click(button('Leave battle'))
     expect(onExit).toHaveBeenCalledOnce()
     expect(onVictory).not.toHaveBeenCalled()
+    expect(onResult).not.toHaveBeenCalled()
   })
 
   it('waits for the player to resume after switching away from the tab', async () => {
