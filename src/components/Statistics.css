@@ -177,3 +177,24 @@
   .stats-details, .stats-summary-line, .stats-weeks, .stats-legend { font-size: 11px; }
   .stats-grid { gap: 5px; }
 }
+
+:root[data-theme=day] {
+  .stats-preview, .study-statistics { --line: #7d693736; }
+  .stats-preview .stats-streak, .stats-panel .stats-streaks span:first-child b { color: #a34a15; }
+  .study-statistics .stats-streak svg, .stats-streak svg { color: #bc5419; }
+  .stats-preview .stats-figures, .stats-summary .stats-figures { color: var(--quiet); }
+  .stats-summary, .stats-period { box-shadow: 0 0 0 1px var(--line); }
+  .stats-period [aria-pressed=true] { color: #fffaf0; }
+  .stats-bars { background: repeating-linear-gradient(to top,#92785426 0 1px,transparent 1px 31px); }
+  .stats-track { background: #e2dbc8; }
+  .study-statistics [data-heat="0"] { background: #ede1c5; color: #644b39; }
+  .study-statistics [data-heat="1"] { background: #ffda9d; color: #633613; }
+  .study-statistics [data-heat="2"] { background: #eea554; color: #4a2719; }
+  .study-statistics [data-heat="3"] { background: #ad5021; color: white; }
+  .study-statistics [data-heat="4"] { background: #702e1c; color: white; }
+  .stats-defense { background: linear-gradient(110deg,#f6dfc3,#f3cdb3); }
+  .stats-defense > div > b, .stats-defense .stats-streaks b { color: #77371f; }
+  .stats-defense > span, .stats-defense .stats-streaks { color: #754d3b; }
+  .stats-defense .stats-streaks, .stats-defense .stats-streaks span + span { border-color: #9c542941; }
+  .stats-missed strong { color: #a63e2a; }
+}

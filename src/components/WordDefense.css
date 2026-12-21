@@ -213,6 +213,45 @@
 }
 .wd-primary:active { transform: translateY(3px) skewX(-8deg); }
 .wd-secondary { color: #ffdab7; margin-top: 12px; }
+
+/* Keep the sun circular as the illustrated mountains stretch to fit each device. */
+.wd-desert { display: none; }
+:root[data-theme="day"] .wd-desert { display: block; }
+:root[data-theme="day"] .wd-night { display: none; }
+:root[data-theme="day"] .wd-landscape {
+  --road-grout: #612e1c; --road-edge: #995023; --road-stone: #cc8440;
+  --road-sun: #f5bb60; --road-glow: #ffda84;
+  --sand-dust: #fff0a7; --sun: min(23cqw,12cqh);
+  --sky: linear-gradient(#db6b28, #f8a236 35%, #ffe497 62%, #ffa830);
+  background:
+    var(--dial-art) center / calc(2 * var(--sun)) auto no-repeat,
+    radial-gradient(circle var(--sun), #ffffed 28%, #ffdc86 29%, #ffedbaab 32%, transparent 88%),
+    var(--sky);
+}
+:root[data-theme="day"] .wd-game { --ink: #271409; }
+:root[data-theme="day"] .wd-hud { background: linear-gradient(170deg, #623718, #3b1e10); }
+:root[data-theme="day"] .wd-lives { color: #916039; }
+:root[data-theme="day"] .wd-wave span { color: #ebc487; }
+:root[data-theme="day"] .wd-actions button svg { background: #88502a; box-shadow: inset 0 2px #c79445; }
+:root[data-theme="day"] .wd-score [role=progressbar] { background: #905c31; }
+:root[data-theme="day"] .wd-score [role=progressbar] div { background: linear-gradient(#fff4c9 30%, #ffda7c 40%, #d89c44); }
+:root[data-theme="day"] .wd-monster:not(.wd-danger,.wd-hint,[aria-pressed=true]) .wd-name { background: #462313; }
+:root[data-theme="day"] .wd-game:not(.wd-frenzy) .wd-instruction:not(.wd-feedback) { background: #492713; }
+:root[data-theme="day"] .wd-battery { background: linear-gradient(#492713, #30170e); }
+:root[data-theme="day"] .wd-cannon:not([aria-pressed=true],.wd-hint) {
+  color: var(--ink); border-color: var(--ink);
+  background: linear-gradient(164deg, #fff9e6, #f8e9c9 52%, #edd8ac 52%);
+  box-shadow: inset 0 2px #fffbee, inset 0 -3px #be9f70, 0 2px var(--ink);
+}
+:root[data-theme="day"] .wd-ammo { text-shadow: none; }
+:root[data-theme="day"] .wd-gold .wd-cannon:not([aria-pressed=true],.wd-hint) { border-color: #ffcf52; }
+:root[data-theme="day"] .wd-curtain { background: #351a0df0; }
+:root[data-theme="day"] .wd-curtain > .wd-landscape { background: var(--sky); }
+:root[data-theme="day"] .wd-intro :is(.wd-kicker,strong,span) { color: var(--ink); text-shadow: 0 1px 3px #fffae5; }
+:root[data-theme="day"] .wd-dial::before { background-color: #502a13ed; }
+:root[data-theme="day"] .wd-result > .wd-landscape { filter: brightness(.46); }
+:root[data-theme="day"] .wd-defeat > .wd-landscape { filter: saturate(.5) brightness(.42); }
+
 @container (height < 650px) {
   .wd-hud { padding-block: 0 5px; }
   .wd-score { margin-top: -3px; }

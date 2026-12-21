@@ -1,8 +1,8 @@
 const book = (
   <>
-    <path d="M17 7h30a4 4 0 0 1 4 4v38H18a6 6 0 0 0-6 6V12a5 5 0 0 1 5-5" fill="#59c9bc" />
-    <path d="M17 7h4v42h-4a5 5 0 0 0-5 5V12a5 5 0 0 1 5-5" fill="#2c9188" />
-    <path d="M51 46v10H17a5 5 0 0 1 0-10Z" fill="#217572" />
+    <path d="M17 7h30a4 4 0 0 1 4 4v38H18a6 6 0 0 0-6 6V12a5 5 0 0 1 5-5" fill="var(--cover, #59c9bc)" />
+    <path d="M17 7h4v42h-4a5 5 0 0 0-5 5V12a5 5 0 0 1 5-5" fill="var(--spine, #2c9188)" />
+    <path d="M51 46v10H17a5 5 0 0 1 0-10Z" fill="var(--binding, #217572)" />
     <path d="M49 48v6H18a3 3 0 0 1 0-6Z" fill="#f3eed5" />
     <path d="M38 49h7v11l-3.5-2.6L38 60Z" fill="#efb761" />
     <path d="m36 13 3.5 9.5L47 26l-7.5 3.5L36 39l-3.5-9.5L25 26l7.5-3.5Z" fill="#fff3d4" />

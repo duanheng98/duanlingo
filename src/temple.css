@@ -12,9 +12,9 @@ body { background: var(--ink); }
 .intro-film { width: min(178vw, 177.77dvh); height: auto; max-width: none; flex: none; }
 .intro-skip {
   position: absolute; bottom: max(20px, env(safe-area-inset-bottom)); right: 20px; min-height: 44px;
-  color: var(--gold); padding: 8px 18px; border: 1px solid #d5ab5966; border-radius: 9px; background: #101924db;
+  color: #f3c878; padding: 8px 18px; border: 1px solid #d5ab5966; border-radius: 9px; background: #101924db;
 }
-.temple-stage {
+:root:not([data-theme=day]) .temple-stage {
   --color-slate-50: #0c192a;
   --color-slate-100: #102135;
   --color-slate-200: #2f465c;
@@ -99,6 +99,8 @@ body { background: var(--ink); }
   --color-red-700: #ffb6a4;
   --color-red-800: #ffcdc0;
   --color-red-900: #ffe2dd;
+}
+.temple-stage {
   color-scheme: dark; isolation: isolate; position: relative; overflow: hidden;
   background: #060e19;
   color: var(--paper); -webkit-tap-highlight-color: transparent;

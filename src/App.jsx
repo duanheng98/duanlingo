@@ -50,6 +50,7 @@ import { collectDefenseWord, defenseWords, DEFENSE_BATCH_SIZE } from './domain/d
 import { dayKey } from './domain/studyCalendar.js';
 import { recordDefenseResult, recordStudyAnswer } from './domain/studyStatistics.js';
 import { useStudyTimer } from './hooks/useStudyTimer.js';
+import { useTimeTheme } from './hooks/useTimeTheme.js';
 import { Statistics } from './components/Statistics.jsx';
 import { ListeningClozeGame } from './components/ListeningClozeGame.jsx';
 import { VocabularyCsvImport } from './components/VocabularyCsvImport.jsx';
@@ -63,6 +64,7 @@ import { SUPPORTED_LANGUAGES } from './domain/languages.js';
 import { Cipher, Rune } from './components/AncientMotifs.jsx';
 import { StudySeal } from './components/StudySeal.jsx';
 import './temple.css';
+import './daylight.css';
 import { 
   Swords,
   Gamepad2, 
@@ -1800,6 +1802,7 @@ const patchDeckWord = (deck, id, getChanges, study) => {
 // --- APP ROOT (COMPLETE REWRITE) ---
 // --- APP ROOT (COMPLETE REWRITE) ---
 const App = () => {
+  useTimeTheme();
   const [{ view, currentDeckId }, setNavigation] = useState({ view: 'decks', currentDeckId: null });
   const setView = nextView => setNavigation(previous => ({ ...previous, view: nextView }));
   const [decks, setDecks] = useState({});

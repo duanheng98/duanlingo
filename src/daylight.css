@@ -1,0 +1,161 @@
+/* Sunlit sandstone, terracotta and lapis. Keep the same type, relief
+   and hit areas when the clock changes in the middle of a session. */
+:root[data-theme=day] {
+  --ink: #fbf0da;
+  --panel: #fffaf0;
+  --paper: #452724;
+  --quiet: #6c5145;
+  --jade: #374f86;
+  --gold: #874613;
+  --bronze-line: #b5885080;
+  --stone-shadow: inset 0 1px 0 #fffef6, 0 2px 3px #60441c0c;
+  color-scheme: light;
+
+  .temple-stage {
+    --color-slate-50: #fbf4e7;
+    --color-slate-100: #f2e7d4;
+    --color-slate-200: #dfceb0;
+    --color-slate-300: #b7a48b;
+    --color-slate-400: #796351;
+    --color-slate-500: var(--quiet);
+    --color-slate-600: #64483d;
+    --color-slate-700: #533731;
+    --color-slate-800: var(--paper);
+    --color-slate-900: #361e1b;
+    --color-indigo-50: #f2eff5;
+    --color-indigo-100: #eee6e0;
+    --color-indigo-200: #d7c5c1;
+    --color-indigo-300: #aea1ac;
+    --color-indigo-500: #46578f;
+    --color-indigo-600: var(--jade);
+    --color-indigo-700: #333d69;
+    --color-indigo-900: #2d2d49;
+    --color-purple-50: #f4eee8;
+    --color-purple-500: #86502e;
+    --color-purple-600: #79513c;
+    --color-pink-50: #fff0dc;
+    --color-pink-500: var(--jade);
+    --color-pink-600: var(--jade);
+    --color-pink-700: #633a23;
+    --color-blue-500: #3c4773;
+    --color-teal-500: var(--jade);
+    --color-green-500: #137657;
+    --color-green-600: #106751;
+    --color-yellow-500: #986117;
+    --color-orange-500: #ad491c;
+    --color-red-500: #bb392b;
+    color-scheme: light;
+    background: radial-gradient(ellipse at 50% 12%, #fff2c9, #f1d2a3 53%, #c5865c);
+  }
+  .temple-frame { border-color: var(--bronze-line); box-shadow: 0 14px 60px #64331344; }
+  .temple-page { background: linear-gradient(180deg,#f7e5c4, var(--ink) 44%, #f5e5c9); }
+  .temple-stage :focus-visible { outline-color: var(--jade); }
+  .temple-stage :is(input:not([type=range],[type=checkbox],[type=file]), textarea, select) {
+    background-color: #fffef9; border-color: #bea581; color: var(--paper);
+  }
+  .temple-stage :is(input,textarea)::placeholder { color: #826953; }
+  .temple-stage :is(.text-slate-200,.text-slate-300) { color: #795d4a; }
+  .temple-stage [aria-label$="lives remaining"] .text-slate-300 { color: #b8a78d; }
+  .temple-stage :is(.bg-white.border-slate-100,.bg-white.border-slate-200) { border-color: #e1ceb1; }
+  .temple-stage .bg-white\/90 { background-color: #fffdf4f2; }
+  .temple-stage :is(.bg-slate-800,.bg-slate-900) { background-color: var(--paper); }
+  .temple-stage :is(.bg-slate-800\/80,.bg-slate-900\/80) { background-color: #442524eb; }
+  .temple-stage dialog { color-scheme: light; border-color: var(--bronze-line); }
+  .temple-stage dialog [role=switch][aria-checked=false] > .bg-slate-300 { background: #96806e; }
+  .temple-stage button:is(.gold-action,.gate-ready,.bg-indigo-600,.bg-teal-600,.bg-slate-800,.bg-slate-900,
+    .bg-green-600,.bg-purple-600,.bg-blue-600):not([role=switch]) {
+    background: #643124; color: #fff4d8; border-color: #572b20;
+    box-shadow: inset 0 1px 0 #ffd09662;
+  }
+  .temple-stage [role=radio][aria-checked=true] { background: #f6dfc2; }
+  .temple-page :is(.relic-window,.codex-view .bg-white.rounded-2xl,[role=dialog].bg-white,.bg-white.shadow-xl) {
+    border-color: var(--bronze-line); background: var(--panel); box-shadow: var(--stone-shadow);
+  }
+  .codex-view .bg-white.shadow-sm { border-color: var(--bronze-line); }
+  .new-inscription .border-l-4 { color: var(--quiet); }
+  .cipher-dial, .temple-page[data-view^=arcade]::before { filter: brightness(.58) saturate(1.35); }
+  .memory-seal { color: var(--gold); background: #e7deca; border-color: #bc9d66; }
+  .memory-seal > svg { background: #fff9e9; }
+
+  /* Keep the solar temple visible through the top controls. */
+  .temple-toolbar > button {
+    background: #fff6dacf; color: #4b2b20;
+    box-shadow: inset 0 0 0 1px #fffbea94, 0 1px 4px #6c3e2621;
+  }
+  .temple-title { color: #502a23; text-shadow: 0 1px 0 #fff8df; }
+  .relic-panel, .tool-buttons button, .collection-panel, .arcade-list {
+    background: var(--panel); border: 1px solid var(--bronze-line); box-shadow: var(--stone-shadow);
+  }
+  .deck-seal { background: #f7e4c2; }
+  .deck-counts, .delete-tablet, .collection-grid button { color: var(--quiet); }
+  .deck-counts span:last-child { color: var(--gold); }
+  .delete-tablet:hover { color: #ac3d32; }
+  .inscribed-rail { background: #ebe4cf; }
+  .inscribed-rail i { background: #b57d2e; }
+  .create-tablet { background: #fff8e961; border-color: #ac8d52; }
+  .path-card { background: linear-gradient(110deg,#e9dfd7,#fff9ea); border-color: #c5ab95; }
+  .path-card[data-mode=learning] {
+    --cover: #5470a0; --spine: #354877; --binding: #243457;
+  }
+  .path-card[data-mode=review] {
+    --accent: var(--gold); background: linear-gradient(110deg,#f3e0af,#fff7df); border-color: #d8b576;
+  }
+  .path-card[data-mode=hell] {
+    --accent: #983e2c; background: linear-gradient(110deg,#f1d2bc,#fff1df); border-color: #d5aa8b;
+  }
+  .path-relic svg { filter: saturate(.87) drop-shadow(0 2px 1px #46240936); }
+  .path-card[data-mode=review] .path-relic svg { filter: brightness(.86) saturate(1.35) drop-shadow(0 2px 1px #69471330); }
+  .gate-runes span:not([data-lit=true]) { color: #5b392f47; }
+  .tool-buttons button, .collection-grid span { color: var(--paper); }
+  .tool-buttons [aria-expanded=true] { background: #ffe3b6; border-color: #b98135; }
+  .tool-buttons button:hover, .deck-tablet:hover { border-color: var(--gold); }
+  .collection-grid button:nth-child(6) svg { color: #a63e2a; }
+
+  /* The dial keeps its dark recessed mechanism; daylight catches its edges. */
+  .study-room {
+    background:
+      url('./assets/desert-ridge.svg') center bottom / 100% auto no-repeat,
+      radial-gradient(ellipse 75% 52% at 50% 33%,#fffbed 8%,transparent 84%);
+  }
+  .study-header [aria-label="Exit session"] { color: var(--gold); }
+  .turn-seals span:not([data-lit=true]) { background: #cdb897; }
+  .seal-steps { color: #865016; }
+  .rune-dial { color: #875919; --rim: .32; --dim: .24; --lit: .56; }
+  .dial-runes { color: #875919; filter: drop-shadow(0 1px 0 #fffdfa); }
+  .seal-key { fill: #a32f14; filter: drop-shadow(0 0 2px #ff9c30); }
+  .seal-socket::before, .seal-socket::after { background: #975e1d; }
+  .seal-wheel[data-turning=true] .rune-dial { --dim: .32; --lit: .75; }
+  .study-room[data-response=unlock] .rune-dial { --rim: .76; --dim: .5; --lit: 1; }
+  .study-room[data-response=unlock] .seal-key { fill: #b3270b; filter: drop-shadow(0 0 3px #ffae0a); }
+  .study-room[data-response=unlock] .dial-runes { color: #a83b11; filter: drop-shadow(0 0 2px #f5911b99); }
+  .seal-vault { box-shadow: 0 0 12px #bc791e80; }
+  .study-puzzle h2, .temple-page[data-view^=arcade] .question-enter h1 { color: #482722; }
+  .temple-page .answer-tablets > button {
+    background: var(--panel); color: var(--paper); border-color: #cbba94; box-shadow: var(--stone-shadow);
+  }
+  .temple-page .answer-tablets .bg-green-100 {
+    background: #caebd8; border-color: #39815f; color: #104e39;
+  }
+  .temple-page .answer-tablets .bg-red-100 {
+    background: #ffded0; border-color: #b14939; color: #872e23;
+  }
+  .answer-tablets > button.bg-green-100::after { color: #145939; }
+  .answer-tablets > button.bg-red-100::after { color: #942a19; }
+  .study-puzzle .answer-tablets > button.bg-slate-50:disabled {
+    background: #f0e4cd; color: #746154; border-color: #e2d0b4;
+  }
+  .temple-page [aria-label^="Replay "]:is(.bg-pink-100,.bg-violet-100) {
+    color: #fff2c9; border-color: #a8752e; background: #643229; box-shadow: 0 0 0 4px #c5964030;
+  }
+  .temple-page [aria-label="Time remaining"] { background: #ddd5bd; outline-color: #98692f70; }
+  .temple-page [aria-label="Time remaining"] > :not(.bg-red-500) { background: #ad7025; }
+  .study-puzzle [aria-label="Time remaining"] + span {
+    background: var(--ink); border-radius: 6px; box-shadow: 0 0 0 3px var(--ink);
+  }
+  .temple-page .study-puzzle .answer-correct:not(button) { background: #e0f5e6; border-color: #428260; color: #135337; }
+  .temple-page .study-puzzle .answer-wrong:not(button) { background: #ffded0; border-color: #b14939; color: #872e23; }
+  .temple-page [type=text]:focus-visible, .temple-page input:not([type]):focus-visible { outline-color: var(--jade); }
+  @media (hover: hover) {
+    .temple-page .answer-tablets > button:enabled:hover { background: #fff3cf; border-color: var(--gold); }
+  }
+}

@@ -163,6 +163,25 @@ describe('game progress', () => {
     expect(screen.queryByText('1/1 correct')).not.toBeInTheDocument()
   })
 
+  it('changes to the night theme without restarting an active timed question', async () => {
+    vi.setSystemTime(new Date(2026, 11, 21, 17, 59, 58))
+    fireEvent.focus(window)
+    click(/Learning Mode/)
+    const timer = screen.getByRole('progressbar', { name: 'Time remaining' })
+    expect(document.documentElement.dataset.theme).toBe('day')
+    expectWordProgress(7, 8)
+    await advance(2000)
+    expect(document.documentElement.dataset.theme).toBe('night')
+    expect(timer).toBeInTheDocument()
+    expect(timer).toHaveAttribute('aria-valuenow', '2')
+    expectWordProgress(7, 8)
+    expect(cloud.setDoc).not.toHaveBeenCalled()
+    answerReverse()
+    expectWordProgress(8, 8)
+    await advance(0)
+    expect(lastSavedWord().pendingDefense).toBe('learning')
+  })
+
   it('records a double tap once and queues the word without an early promotion', async () => {
     click(/Learning Mode/)
     answerReverse()

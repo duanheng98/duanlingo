@@ -1,0 +1,20 @@
+.vista-day { display: none; }
+:root[data-theme="day"] .temple-vista {
+  --vista-zenith: #efa166;
+  --vista-horizon: #ffe6a0;
+  --vista-arc: #934623;
+  --vista-jewel: #ffe79d;
+  --vista-temple: #593028;
+  --vista-step: #a4522b;
+}
+:root[data-theme="day"] .vista-day { display: inline; }
+:root[data-theme="day"] .vista-night { display: none; }
+:root[data-theme="day"] .vista-column { fill: var(--vista-sandstone); }
+@media (prefers-reduced-motion: no-preference) {
+  .vista-corona { animation: dawn-glow 4.5s ease-in-out infinite alternate; }
+  .vista-glints { animation: dawn-glow 3s ease-in-out infinite alternate-reverse; }
+}
+@keyframes dawn-glow {
+  from { fill-opacity: .46; }
+  to { fill-opacity: 1; }
+}
